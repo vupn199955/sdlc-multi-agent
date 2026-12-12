@@ -18,7 +18,7 @@ cd backend
 uv run alembic upgrade head
 ```
 
-The migrations create `public.app_id_seq`, `public.projects`, and `public.coding_sessions`.
+The migrations create the shared ID sequence, projects, and storage for both agents.
 PostgreSQL listens on `127.0.0.1:5432` by default. Set `POSTGRES_PORT` in
 the root `.env` to use a different host port.
 
@@ -86,6 +86,23 @@ cause. Follow-ups update the existing open PR. Start a new session for work
 after a PR is closed or merged. The app keeps worktrees and partial edits for
 follow-ups. Conversations created before worktree support are read-only.
 
+### Use the Requirements Agent
+
+Apply `uv run alembic upgrade head` from `backend/` and use the same Codex
+login as the Coding Agent. Select an onboarded project, open **Requirements
+Agent**, and create a session. Ask Codex to draft a task or select a saved
+task before asking for a review or edit. Codex reads the local checkout with
+a read-only sandbox. Review the Markdown proposal and select **Apply** to
+save it to the project’s task list.
+
+New tasks start in **Analyzing**. Change the task’s status in its detail
+view or through a chat proposal. The detail view also copies the raw Markdown.
+Saved tasks are available to every Requirements Agent session in the project.
+
+To run the task persistence tests, set `REQUIREMENTS_TEST_DSN` to a SQLAlchemy
+PostgreSQL URL for a disposable database migrated to head and run
+`uv run python -m unittest discover -s tests -v` from `backend/`.
+
 ## Project Structure
 
 - `main.py` configures FastAPI and registers the feature routers.
@@ -93,6 +110,7 @@ follow-ups. Conversations created before worktree support are read-only.
 - `coding_sessions/` handles project-scoped sessions. `codex_client.py` wraps the
   Codex SDK, `publishing.py` coordinates delivery, and `task_git.py` runs Git and
   GitHub commands.
+- `requirements/` handles Requirements Agent sessions, Markdown proposals, and project tasks.
 - `settings.py` loads environment configuration, `database.py` creates the
   shared SQLAlchemy engine, and `alembic/` contains the migrations.
 

@@ -170,3 +170,145 @@ export function retryCodingPublish(
     method: "POST",
   });
 }
+
+export type RequirementsSession = {
+  id: number;
+  title: string;
+  created_at: string;
+};
+
+export type TaskStatus =
+  | "analyzing"
+  | "backlog"
+  | "todo"
+  | "in_progress"
+  | "done";
+
+export type RequirementsTaskSummary = {
+  id: number;
+  title: string;
+  status: TaskStatus;
+};
+
+export type RequirementsTask = RequirementsTaskSummary & {
+  body_markdown: string;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type RequirementsProposal = {
+  operation: "create" | "update";
+  task_id: number | null;
+  title: string;
+  body_markdown: string;
+  status: TaskStatus;
+  state: "pending" | "superseded" | "applied";
+  applied_task_id: number | null;
+};
+
+export type RequirementsChat = {
+  session: RequirementsSession;
+  turns: {
+    id: number;
+    message: string;
+    reply_markdown: string | null;
+    error: string | null;
+    proposal: RequirementsProposal | null;
+  }[];
+};
+
+function requirementsSessionsPath(projectId: number): string {
+  return `/projects/${projectId}/requirements-sessions`;
+}
+
+function requirementsTasksPath(projectId: number): string {
+  return `/projects/${projectId}/requirements-tasks`;
+}
+
+export function listRequirementsSessions(
+  projectId: number,
+  signal: AbortSignal,
+) {
+  return request<RequirementsSession[]>(requirementsSessionsPath(projectId), {
+    signal,
+  });
+}
+
+export function createRequirementsSession(projectId: number) {
+  return request<RequirementsSession>(requirementsSessionsPath(projectId), {
+    method: "POST",
+  });
+}
+
+export function getRequirementsChat(
+  projectId: number,
+  sessionId: number,
+  signal?: AbortSignal,
+) {
+  return request<RequirementsChat>(
+    `${requirementsSessionsPath(projectId)}/${sessionId}`,
+    { signal },
+  );
+}
+
+export function sendRequirementsMessage(
+  projectId: number,
+  sessionId: number,
+  message: string,
+  taskId?: number,
+) {
+  return request<RequirementsChat>(
+    `${requirementsSessionsPath(projectId)}/${sessionId}/messages`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message, selected_task_id: taskId }),
+    },
+  );
+}
+
+export function applyRequirementsProposal(
+  projectId: number,
+  sessionId: number,
+  turnId: number,
+) {
+  return request<RequirementsTask>(
+    `${requirementsSessionsPath(projectId)}/${sessionId}/proposals/${turnId}/apply`,
+    {
+      method: "POST",
+    },
+  );
+}
+
+export function listRequirementsTasks(projectId: number, signal?: AbortSignal) {
+  return request<RequirementsTaskSummary[]>(requirementsTasksPath(projectId), {
+    signal,
+  });
+}
+
+export function getRequirementsTask(
+  projectId: number,
+  taskId: number,
+  signal?: AbortSignal,
+) {
+  return request<RequirementsTask>(
+    `${requirementsTasksPath(projectId)}/${taskId}`,
+    { signal },
+  );
+}
+
+export function updateRequirementsStatus(
+  projectId: number,
+  task: RequirementsTask,
+  status: TaskStatus,
+) {
+  return request<RequirementsTask>(
+    `${requirementsTasksPath(projectId)}/${task.id}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status, expected_revision: task.revision }),
+    },
+  );
+}

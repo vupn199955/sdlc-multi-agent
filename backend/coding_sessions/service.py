@@ -2,9 +2,9 @@ from pathlib import Path
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy.engine import Connection, RowMapping
+from sqlalchemy.engine import RowMapping
 
-from projects import repository as project_repository
+from projects.service import find_project, local_checkout
 
 from . import codex_client
 from .constants import (
@@ -30,23 +30,6 @@ def session_response(row: RowMapping) -> SessionResponse:
         "read_only": legacy or row["delivery_status"] == DELIVERY_CLOSED,
         "can_retry_publishing": row["delivery_status"] in RETRYABLE,
     })
-
-
-def find_project(connection: Connection, project_id: int) -> RowMapping:
-    project = project_repository.find_project(connection, project_id)
-    if project is None:
-        raise HTTPException(404, "Project not found.")
-    return project
-
-
-def local_checkout(clone_path: str) -> str:
-    path = Path(clone_path)
-    try:
-        if path.resolve(strict=True) == path and (path / ".git").is_dir():
-            return str(path)
-    except OSError:
-        pass
-    raise HTTPException(409, "The local checkout is unavailable. Restore the project folder to continue.")
 
 
 def task_repository(project: RowMapping) -> TaskRepository:

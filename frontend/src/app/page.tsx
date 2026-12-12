@@ -3,6 +3,9 @@
 import { type SubmitEvent, useEffect, useState } from "react";
 import { createProject, listProjects, type Project } from "@/services/api";
 import { ProjectWorkspace } from "./project-workspace";
+import { RequirementsWorkspace } from "./requirements-workspace";
+
+type WorkspaceView = "project" | "requirements" | "coding";
 
 function OnboardProject({
   onProject,
@@ -94,6 +97,7 @@ function OnboardProject({
 export default function Home() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState("");
+  const [view, setView] = useState<WorkspaceView>("project");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [running, setRunning] = useState(false);
@@ -130,7 +134,11 @@ export default function Home() {
             SDLC Workspace
           </p>
           <h1 className="mt-1 text-3xl font-semibold tracking-tight sm:text-4xl">
-            Coding Agent
+            {view === "requirements"
+              ? "Requirements Agent"
+              : view === "coding"
+                ? "Coding Agent"
+                : "Project workspace"}
           </h1>
         </header>
 
@@ -147,7 +155,10 @@ export default function Home() {
               className="agent-field mb-3"
               value={projectId}
               disabled={loading || running || projects.length === 0}
-              onChange={(event) => setProjectId(event.target.value)}
+              onChange={(event) => {
+                setProjectId(event.target.value);
+                setView("project");
+              }}
             >
               <option value="" disabled>
                 {loading
@@ -179,6 +190,16 @@ export default function Home() {
                 </button>
               </div>
             )}
+            {view !== "project" && (
+              <button
+                type="button"
+                className="agent-secondary mb-3 w-full text-left"
+                disabled={running}
+                onClick={() => setView("project")}
+              >
+                Back to project
+              </button>
+            )}
             <OnboardProject
               onProject={(project) =>
                 setProjects((current) =>
@@ -189,22 +210,64 @@ export default function Home() {
               }
             />
           </aside>
-          {selectedProject ? (
+          {selectedProject && view === "requirements" ? (
+            <RequirementsWorkspace
+              key={selectedProject.id}
+              project={selectedProject}
+              running={running}
+              onRunningChange={setRunning}
+            />
+          ) : selectedProject && view === "coding" ? (
             <ProjectWorkspace
               key={selectedProject.id}
               project={selectedProject}
               running={running}
               onRunningChange={setRunning}
             />
+          ) : selectedProject ? (
+            <section
+              className="min-h-100 p-6 sm:p-8"
+              aria-labelledby="project-heading"
+            >
+              <h2
+                id="project-heading"
+                className="font-mono text-lg font-semibold wrap-anywhere"
+              >
+                {selectedProject.owner}/{selectedProject.name}
+              </h2>
+              <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                <button
+                  type="button"
+                  className="agent-entry"
+                  onClick={() => setView("requirements")}
+                >
+                  <span className="text-base font-semibold">
+                    Requirements Agent
+                  </span>
+                  <span className="text-sm text-stone-600 dark:text-stone-400">
+                    Draft, review, and track project tasks.
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="agent-entry"
+                  onClick={() => setView("coding")}
+                >
+                  <span className="text-base font-semibold">Coding Agent</span>
+                  <span className="text-sm text-stone-600 dark:text-stone-400">
+                    Implement changes and review pull request status.
+                  </span>
+                </button>
+              </div>
+            </section>
           ) : (
             <section
               className="agent-empty min-h-100 md:col-start-2 md:row-span-2 md:row-start-1"
-              aria-label="Coding agent chat"
+              aria-label="Project workspace"
             >
               <h2>Select a project to start</h2>
               <p>
-                Choose an onboarded repository to create a Codex session in its
-                local checkout.
+                Choose an onboarded repository to open its agent workspaces.
               </p>
             </section>
           )}

@@ -8,6 +8,7 @@ from contextlib import suppress
 from pathlib import Path
 
 from fastapi import HTTPException
+from sqlalchemy.engine import Connection, RowMapping
 from sqlalchemy.exc import SQLAlchemyError
 
 import database
@@ -18,6 +19,23 @@ from .constants import CLONE_TIMEOUT_SECONDS, DUPLICATE_MESSAGE, SSH_URL_PATTERN
 from .schemas import ProjectResponse
 
 logger = logging.getLogger(__name__)
+
+
+def find_project(connection: Connection, project_id: int) -> RowMapping:
+    project = repository.find_project(connection, project_id)
+    if project is None:
+        raise HTTPException(404, "Project not found.")
+    return project
+
+
+def local_checkout(clone_path: str) -> str:
+    path = Path(clone_path)
+    try:
+        if path.resolve(strict=True) == path and (path / ".git").is_dir():
+            return str(path)
+    except OSError:
+        pass
+    raise HTTPException(409, "The local checkout is unavailable. Restore the project folder to continue.")
 
 
 def list_projects() -> list[ProjectResponse]:

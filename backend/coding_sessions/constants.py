@@ -28,10 +28,3 @@ TURN_INSTRUCTIONS = (
 GIT_ENV_KEYS = {"PATH", "HOME", "LANG", "TMPDIR", "SSH_AUTH_SOCK", "SYSTEMROOT", "XDG_CONFIG_HOME"}
 GITHUB_ENV_KEYS = {"GH_CONFIG_DIR", "GH_TOKEN", "GITHUB_TOKEN"}
 COMMAND_TIMEOUT_SECONDS = 90
-
-CODEX_BLOCKED_ENV_KEYS = GITHUB_ENV_KEYS | {"GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "SSH_AUTH_SOCK"}
-CODEX_CONFIG_OVERRIDES = (
-    "sandbox_workspace_write.network_access=false",
-    "sandbox_workspace_write.writable_roots=[]",
-    'shell_environment_policy.include_only=["PATH", "HOME", "LANG", "LC_*", "TMPDIR", "TERM"]',
-)

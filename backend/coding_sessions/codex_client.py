@@ -1,16 +1,12 @@
-import logging
-from contextlib import contextmanager
-
 from fastapi import HTTPException
-from openai_codex import ApprovalMode, Codex, CodexConfig, CodexError, Sandbox, Thread
-from openai_codex.models import ItemCompletedNotification
-from openai_codex.types import TurnCompletedNotification, TurnStatus
+from openai_codex import ApprovalMode, Codex, Sandbox, Thread
+from openai_codex.types import TurnStatus
 from pydantic import ValidationError
 
-from .constants import CODEX_BLOCKED_ENV_KEYS, CODEX_CONFIG_OVERRIDES, TURN_INSTRUCTIONS
-from .schemas import ChatMessage, CompletionReport
+from codex_runtime import codex_client, completed_turn_text
 
-logger = logging.getLogger(__name__)
+from .constants import TURN_INSTRUCTIONS
+from .schemas import ChatMessage, CompletionReport
 
 
 def completion_report(text: str) -> CompletionReport | None:
@@ -21,22 +17,6 @@ def completion_report(text: str) -> CompletionReport | None:
     if report.reply.strip() and report.summary.strip() and all(check.name.strip() for check in report.checks):
         return report
     return None
-
-
-@contextmanager
-def codex_client(cwd: str):
-    config = CodexConfig(
-        cwd=cwd,
-        # The SDK overlays these values on its inherited environment.
-        env={key: "" for key in CODEX_BLOCKED_ENV_KEYS},
-        config_overrides=CODEX_CONFIG_OVERRIDES,
-    )
-    try:
-        with Codex(config) as codex:
-            yield codex
-    except (CodexError, OSError, RuntimeError) as error:
-        logger.exception("Codex failed in checkout %s", cwd)
-        raise HTTPException(502, "Could not complete the Codex request. Check the backend logs.") from error
 
 
 def read_chat(thread: Thread, *, structured: bool) -> list[ChatMessage]:
@@ -67,24 +47,8 @@ def read_chat(thread: Thread, *, structured: bool) -> list[ChatMessage]:
 
 
 def run_turn(thread: Thread, message: str) -> tuple[bool, CompletionReport | None]:
-    turn = thread.turn(message, output_schema=CompletionReport.model_json_schema())
-    final_text = None
-    fallback_text = None
-    for event in turn.stream():
-        payload = event.payload
-        if isinstance(payload, ItemCompletedNotification) and payload.turn_id == turn.id:
-            item = payload.item.root
-            if item.type == "agentMessage" and item.text:
-                if item.phase is None:
-                    fallback_text = item.text
-                elif item.phase.value == "final_answer":
-                    final_text = item.text
-        if isinstance(payload, TurnCompletedNotification) and payload.turn.id == turn.id:
-            if payload.turn.status == TurnStatus.completed and payload.turn.error is None:
-                return True, completion_report(final_text or fallback_text or "")
-            return False, None
-    return False, None
-
+    completed, text = completed_turn_text(thread.turn(message, output_schema=CompletionReport.model_json_schema()))
+    return completed, completion_report(text or "") if completed else None
 
 
 def read_saved_chat(cwd: str, thread_id: str, *, structured: bool) -> list[ChatMessage]:

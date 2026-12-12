@@ -63,3 +63,45 @@ body {
     @apply text-sm wrap-anywhere text-red-700 dark:text-red-300;
   }
 }
+
+@layer components {
+  .agent-entry {
+    @apply flex min-h-28 flex-col items-start justify-center gap-2 rounded-xl border border-stone-200 bg-stone-50 p-4 text-left hover:border-emerald-600 hover:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 dark:border-stone-800 dark:bg-stone-900 dark:hover:border-emerald-500 dark:hover:bg-emerald-950 dark:focus-visible:outline-emerald-400;
+  }
+
+  .agent-list-item {
+    @apply w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-stone-200/60 focus-visible:outline-2 focus-visible:outline-emerald-700 disabled:opacity-60 aria-pressed:bg-emerald-100 aria-pressed:font-semibold aria-pressed:text-emerald-950 dark:hover:bg-stone-800 dark:focus-visible:outline-emerald-400 dark:aria-pressed:bg-emerald-950 dark:aria-pressed:text-emerald-100;
+  }
+
+  .task-markdown {
+    @apply min-w-0 space-y-2 text-sm wrap-anywhere;
+  }
+
+  .task-markdown :is(h1, h2, h3, h4, h5, h6) {
+    @apply mt-3 font-semibold;
+  }
+
+  .task-markdown :is(h1, h2) {
+    @apply text-base;
+  }
+
+  .task-markdown ul {
+    @apply list-disc space-y-1 pl-5;
+  }
+
+  .task-markdown ol {
+    @apply list-decimal space-y-1 pl-5;
+  }
+
+  .task-markdown a {
+    @apply text-emerald-800 underline underline-offset-2 dark:text-emerald-300;
+  }
+
+  .task-markdown pre {
+    @apply overflow-auto rounded-lg bg-stone-100 p-3 dark:bg-stone-900;
+  }
+
+  .task-markdown blockquote {
+    @apply border-l-2 border-stone-300 pl-3 dark:border-stone-700;
+  }
+}

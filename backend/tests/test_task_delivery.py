@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
+from openai_codex import InvalidRequestError
 from openai_codex.models import ItemCompletedNotification
 from openai_codex.types import TurnCompletedNotification, TurnStatus
 from sqlalchemy import create_engine
@@ -61,6 +62,7 @@ class TaskDeliveryTests(unittest.TestCase):
         self.engine = engine
         self.enterContext(patch("database.project_engine", return_value=engine))
         self.enterContext(patch("coding_sessions.codex_client.codex_client", self.codex_client))
+        self.enterContext(patch("codex_runtime.CodexClient", self.history_client))
         self.enterContext(patch("coding_sessions.task_git.run_command", self.run_task_command))
         self.client = self.enterContext(TestClient(app))
         self.cwd_seen = []
@@ -133,6 +135,13 @@ class TaskDeliveryTests(unittest.TestCase):
             account=lambda: SimpleNamespace(requires_openai_auth=False),
             thread_start=start, thread_resume=resume,
         )
+
+    @contextmanager
+    def history_client(self, _config):
+        def read(thread_id, *, include_turns):
+            return self.threads[thread_id].read(include_turns=include_turns)
+
+        yield SimpleNamespace(initialize=lambda: None, thread_read=read)
 
     def new_session(self):
         response = self.client.post("/projects/1/coding-sessions")
@@ -238,6 +247,19 @@ class TaskDeliveryTests(unittest.TestCase):
         self.assertEqual(session["delivery_status"], "published")
         self.assertIn("No applicable unit tests were found.", response["messages"][-1]["text"])
         self.assertIn("No applicable unit tests were found.", self.pr_bodies[session["task_branch"]])
+
+    def test_archived_chat_loads_without_resuming_thread(self):
+        session = self.new_session()
+        sent = self.send(session, "Archived conversation")
+
+        with patch("coding_sessions.codex_client.codex_client") as client:
+            resume = client.return_value.__enter__.return_value.thread_resume
+            resume.side_effect = InvalidRequestError(-32600, "session is archived")
+            response = self.client.get(session)
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), sent)
+        resume.assert_not_called()
 
     def test_existing_chat_is_readable_and_cannot_edit_shared_clone(self):
         session = self.new_session()

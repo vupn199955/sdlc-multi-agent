@@ -3,8 +3,9 @@ from contextlib import contextmanager
 
 from fastapi import HTTPException
 from openai_codex import ApprovalMode, Codex, CodexConfig, CodexError, Sandbox, Thread, TurnHandle
+from openai_codex.client import CodexClient
 from openai_codex.models import ItemCompletedNotification
-from openai_codex.types import TurnCompletedNotification, TurnStatus
+from openai_codex.types import Turn, TurnCompletedNotification, TurnStatus
 
 logger = logging.getLogger(__name__)
 
@@ -19,7 +20,7 @@ CODEX_CONFIG_OVERRIDES = (
 
 
 @contextmanager
-def codex_client(cwd: str, *, overrides: tuple[str, ...] = ()):
+def _runtime_config(cwd: str, overrides: tuple[str, ...] = ()):
     config = CodexConfig(
         cwd=cwd,
         # The SDK overlays these values on its inherited environment.
@@ -27,11 +28,22 @@ def codex_client(cwd: str, *, overrides: tuple[str, ...] = ()):
         config_overrides=(*CODEX_CONFIG_OVERRIDES, *overrides),
     )
     try:
-        with Codex(config) as codex:
-            yield codex
+        yield config
     except (CodexError, OSError, RuntimeError) as error:
         logger.exception("Codex failed in checkout %s", cwd)
         raise HTTPException(502, "Could not complete the Codex request. Check the backend logs.") from error
+
+
+@contextmanager
+def codex_client(cwd: str, *, overrides: tuple[str, ...] = ()):
+    with _runtime_config(cwd, overrides) as config, Codex(config) as codex:
+        yield codex
+
+
+def read_thread_turns(cwd: str, thread_id: str) -> list[Turn]:
+    with _runtime_config(cwd) as config, CodexClient(config) as client:
+        client.initialize()
+        return client.thread_read(thread_id, include_turns=True).thread.turns
 
 
 def read_only_client(cwd: str):

@@ -11,6 +11,8 @@ import {
   retryCodingPublish,
   sendCodingMessage,
 } from "@/services/api";
+import { LaneLink, WorkflowBoard } from "./workflow-board";
+import { WorkspacePane } from "./workspace-pane";
 
 type WorkspaceProps = {
   project: Project;
@@ -71,7 +73,7 @@ export function ProjectWorkspace({
     <>
       <section
         aria-labelledby="sessions-heading"
-        className="border-b border-stone-200 bg-stone-50 p-4 md:col-start-1 md:row-start-2 md:border-r md:border-b-0 dark:border-stone-800 dark:bg-stone-900/60"
+        className="min-w-0 border-y border-stone-200 p-4 md:col-start-1 md:row-start-2 md:border-b-0 dark:border-stone-800"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 id="sessions-heading" className="text-sm font-semibold">
@@ -130,29 +132,19 @@ export function ProjectWorkspace({
           </div>
         )}
       </section>
-      <section
-        aria-label="Coding agent chat"
-        className="flex min-h-136 min-w-0 flex-col md:col-start-2 md:row-span-2 md:row-start-1"
+      <WorkspacePane
+        title="Coding Agent"
+        label="Coding Agent workspace"
+        repository={projectName}
       >
-        <header className="border-b border-stone-200 px-5 py-4 dark:border-stone-800">
-          <h2 className="text-base font-semibold">Codex chat</h2>
-          <p className="mt-1 font-mono text-xs wrap-anywhere text-stone-600 dark:text-stone-400">
-            {projectName}
+        {loading ? (
+          <p className="workflow-hint" role="status">
+            Loading sessions…
           </p>
-        </header>
-        {sessionId === undefined ? (
-          <div className="agent-empty flex-1">
-            <h3>{loading ? "Loading sessions…" : "Start a session"}</h3>
-            {!loading && (
-              <p>
-                Create a session to ask Codex to implement a change in{" "}
-                {projectName}.
-              </p>
-            )}
-          </div>
         ) : (
           <Chat
             key={sessionId}
+            projectName={projectName}
             projectId={project.id}
             sessionId={sessionId}
             savedSession={sessions.find((session) => session.id === sessionId)}
@@ -167,12 +159,13 @@ export function ProjectWorkspace({
             }
           />
         )}
-      </section>
+      </WorkspacePane>
     </>
   );
 }
 
 function Chat({
+  projectName,
   projectId,
   sessionId,
   savedSession,
@@ -180,8 +173,9 @@ function Chat({
   onRunningChange,
   onSessionUpdate,
 }: {
+  projectName: string;
   projectId: number;
-  sessionId: number;
+  sessionId?: number;
   savedSession: CodingSession | undefined;
   running: boolean;
   onRunningChange: (running: boolean) => void;
@@ -193,6 +187,7 @@ function Chat({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [sendError, setSendError] = useState("");
+  const [publishError, setPublishError] = useState("");
   const [publishing, setPublishing] = useState(false);
   const log = useRef<HTMLDivElement>(null);
   const canRetry = session?.can_retry_publishing === true;
@@ -200,7 +195,7 @@ function Chat({
   const composerDisabled = loading || Boolean(loadError) || canRetry || running;
 
   useEffect(() => {
-    if (!loading) return;
+    if (!loading || sessionId === undefined) return;
     const controller = new AbortController();
     getCodingSession(projectId, sessionId, controller.signal)
       .then((chat) => {
@@ -227,7 +222,8 @@ function Chat({
   async function send(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const message = draft.trim();
-    if (!message || composerDisabled || readOnly) return;
+    if (sessionId === undefined || !message || composerDisabled || readOnly)
+      return;
 
     onRunningChange(true);
     setSendError("");
@@ -251,16 +247,16 @@ function Chat({
   }
 
   async function retryPublishing() {
-    if (running || !canRetry) return;
+    if (sessionId === undefined || running || !canRetry) return;
     setPublishing(true);
     onRunningChange(true);
-    setSendError("");
+    setPublishError("");
     try {
       const updated = await retryCodingPublish(projectId, sessionId);
       setSession(updated);
       onSessionUpdate(updated);
     } catch (reason) {
-      setSendError(
+      setPublishError(
         reason instanceof Error
           ? reason.message
           : "Could not retry publishing.",
@@ -272,139 +268,199 @@ function Chat({
   }
 
   return (
-    <>
-      {(session?.task_branch ||
-        session?.delivery_message ||
-        session?.pr_url) && (
-        <div className="space-y-2 border-b border-stone-200 px-5 py-3 text-sm dark:border-stone-800">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+    <WorkflowBoard
+      contextLabel="Session"
+      context={
+        session ? (
+          <dl className="workflow-card">
+            <div>
+              <dt className="text-xs text-stone-500 dark:text-stone-400">
+                Active session
+              </dt>
+              <dd className="mt-1 font-semibold">{session.title}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-stone-500 dark:text-stone-400">
+                Repository
+              </dt>
+              <dd className="mt-1 font-mono text-xs">{projectName}</dd>
+            </div>
             {session.task_branch && (
-              <code className="wrap-anywhere">{session.task_branch}</code>
+              <div>
+                <dt className="text-xs text-stone-500 dark:text-stone-400">
+                  Branch
+                </dt>
+                <dd className="mt-1 font-mono text-xs">
+                  {session.task_branch}
+                </dd>
+              </div>
+            )}
+          </dl>
+        ) : (
+          <p className="workflow-hint">Start a session to see its details.</p>
+        )
+      }
+      outputLabel="Delivery"
+      output={
+        session ? (
+          <div className="workflow-card">
+            <p className="workflow-state" data-state={session.delivery_status}>
+              {session.delivery_status?.replaceAll("_", " ") ||
+                "Awaiting delivery"}
+            </p>
+            {session.delivery_message && (
+              <p role="status">{session.delivery_message}</p>
             )}
             {session.pr_url && (
               <a
+                className="workflow-link block"
                 href={session.pr_url}
                 target="_blank"
                 rel="noreferrer"
-                className="font-semibold underline underline-offset-2"
               >
-                View pull request
+                View pull request <span aria-hidden="true">↗</span>
               </a>
             )}
+            {publishError && (
+              <p role="alert" className="agent-error">
+                {publishError}
+              </p>
+            )}
+            {canRetry && (
+              <button
+                type="button"
+                className="agent-secondary"
+                onClick={retryPublishing}
+                disabled={running}
+              >
+                {publishing ? "Publishing…" : "Retry publishing"}
+              </button>
+            )}
           </div>
-          {session.delivery_message && (
-            <p role="status">{session.delivery_message}</p>
-          )}
-          {canRetry && (
-            <button
-              type="button"
-              className="agent-secondary"
-              onClick={retryPublishing}
-              disabled={running}
-            >
-              {publishing ? "Publishing…" : "Retry publishing"}
-            </button>
-          )}
-        </div>
-      )}
-      <div
-        ref={log}
-        role="log"
-        aria-label="Session messages"
-        className="flex min-h-72 max-h-[65dvh] flex-1 flex-col gap-5 overflow-y-auto px-5 py-6"
-      >
-        {loading && (
-          <p
-            role="status"
-            className="text-sm text-stone-500 dark:text-stone-400"
-          >
-            Loading conversation…
+        ) : (
+          <p className="workflow-hint">
+            Delivery updates appear here when a session has work to publish.
           </p>
-        )}
-        {loadError && (
-          <div className="space-y-2">
-            <p role="alert" className="agent-error">
-              {loadError}
-            </p>
-            <button
-              type="button"
-              className="agent-secondary"
-              onClick={() => {
-                setLoading(true);
-                setLoadError("");
-              }}
-            >
-              Retry loading conversation
-            </button>
+        )
+      }
+    >
+      {sessionId === undefined ? (
+        <div className="agent-empty flex-1">
+          <h3>Start a session</h3>
+          <p>
+            Create a session to ask Codex to implement a change in {projectName}
+            .
+          </p>
+        </div>
+      ) : (
+        <>
+          <div
+            ref={log}
+            role="log"
+            aria-label="Session messages"
+            className="flex min-h-72 max-h-[65dvh] flex-1 flex-col gap-5 overflow-y-auto px-5 py-6"
+          >
+            {loading && (
+              <p
+                role="status"
+                className="text-sm text-stone-500 dark:text-stone-400"
+              >
+                Loading conversation…
+              </p>
+            )}
+            {loadError && (
+              <div className="space-y-2">
+                <p role="alert" className="agent-error">
+                  {loadError}
+                </p>
+                <button
+                  type="button"
+                  className="agent-secondary"
+                  onClick={() => {
+                    setLoading(true);
+                    setLoadError("");
+                  }}
+                >
+                  Retry loading conversation
+                </button>
+              </div>
+            )}
+            {!loading &&
+              !loadError &&
+              messages.length === 0 &&
+              !running &&
+              !readOnly && (
+                <div className="agent-empty flex-1">
+                  <h3>What should Codex build?</h3>
+                  <p>
+                    Describe the change you want to make in this repository.
+                  </p>
+                </div>
+              )}
+            {messages.map((message) => (
+              <ChatBubble key={message.id} message={message} />
+            ))}
+            {running && !publishing && (
+              <>
+                <ChatBubble
+                  message={{ id: "pending", role: "user", text: draft.trim() }}
+                />
+                <p
+                  role="status"
+                  className="text-sm text-stone-500 dark:text-stone-400"
+                >
+                  Codex is working…
+                </p>
+              </>
+            )}
           </div>
-        )}
-        {!loading &&
-          !loadError &&
-          messages.length === 0 &&
-          !running &&
-          !readOnly && (
-            <div className="agent-empty flex-1">
-              <h3>What should Codex build?</h3>
-              <p>Describe the change you want to make in this repository.</p>
+          {sendError && (
+            <p role="alert" className="agent-error mx-5 my-3">
+              {sendError}
+            </p>
+          )}
+          {(canRetry || readOnly) && (
+            <div className="border-t border-stone-200 px-4 py-3 dark:border-stone-800">
+              <LaneLink lane="output">View delivery details</LaneLink>
             </div>
           )}
-        {messages.map((message) => (
-          <ChatBubble key={message.id} message={message} />
-        ))}
-        {running && !publishing && (
-          <>
-            <ChatBubble
-              message={{ id: "pending", role: "user", text: draft.trim() }}
-            />
-            <p
-              role="status"
-              className="text-sm text-stone-500 dark:text-stone-400"
+          {!readOnly && (
+            <form
+              onSubmit={send}
+              aria-busy={running}
+              className="mt-auto border-t border-stone-200 px-5 py-4 dark:border-stone-800"
             >
-              Codex is working…
-            </p>
-          </>
-        )}
-      </div>
-      {sendError && (
-        <p role="alert" className="agent-error mx-5 my-3">
-          {sendError}
-        </p>
+              <label
+                htmlFor="coding-prompt"
+                className="mb-2 block text-sm font-semibold"
+              >
+                Message Codex
+              </label>
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                <textarea
+                  id="coding-prompt"
+                  className="agent-field min-h-20 resize-y"
+                  placeholder="Describe what you want to implement…"
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                  maxLength={12000}
+                  rows={2}
+                  required
+                  disabled={composerDisabled}
+                />
+                <button
+                  className="agent-primary shrink-0"
+                  type="submit"
+                  disabled={composerDisabled || !draft.trim()}
+                >
+                  {running ? "Working…" : "Send message"}
+                </button>
+              </div>
+            </form>
+          )}
+        </>
       )}
-      {!readOnly && (
-        <form
-          onSubmit={send}
-          aria-busy={running}
-          className="mt-auto border-t border-stone-200 px-5 py-4 dark:border-stone-800"
-        >
-          <label
-            htmlFor="coding-prompt"
-            className="mb-2 block text-sm font-semibold"
-          >
-            Message Codex
-          </label>
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-            <textarea
-              id="coding-prompt"
-              className="agent-field min-h-20 resize-y"
-              placeholder="Describe what you want to implement…"
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-              maxLength={12000}
-              rows={2}
-              required
-              disabled={composerDisabled}
-            />
-            <button
-              className="agent-primary shrink-0"
-              type="submit"
-              disabled={composerDisabled || !draft.trim()}
-            >
-              {running ? "Working…" : "Send message"}
-            </button>
-          </div>
-        </form>
-      )}
-    </>
+    </WorkflowBoard>
   );
 }
 

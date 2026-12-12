@@ -25,6 +25,8 @@ import {
   ticketTypeLabels,
 } from "./project-task-detail";
 import { TaskMarkdown } from "./task-markdown";
+import { LaneLink, WorkflowBoard } from "./workflow-board";
+import { WorkspacePane } from "./workspace-pane";
 
 function LoadError({ message, retry }: { message: string; retry: () => void }) {
   return (
@@ -247,6 +249,11 @@ export function RequirementsWorkspace({
     });
   }
 
+  const proposals = (currentChat?.turns ?? [])
+    .flatMap((turn) =>
+      turn.proposal ? [{ id: turn.id, proposal: turn.proposal }] : [],
+    )
+    .reverse();
   const composerDisabled =
     running ||
     !currentChat ||
@@ -257,7 +264,7 @@ export function RequirementsWorkspace({
     <>
       <section
         aria-labelledby="requirements-sessions"
-        className="border-b border-stone-200 bg-stone-50 p-4 md:col-start-1 md:row-start-2 md:border-r md:border-b-0 dark:border-stone-800 dark:bg-stone-900/60"
+        className="min-w-0 border-y border-stone-200 p-4 md:col-start-1 md:row-start-2 md:border-b-0 dark:border-stone-800"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 id="requirements-sessions" className="text-sm font-semibold">
@@ -303,17 +310,110 @@ export function RequirementsWorkspace({
           ))}
         </ul>
       </section>
-      <section
-        aria-label="Requirements Agent workspace"
-        className="grid min-w-0 md:col-start-2 md:row-span-2 md:row-start-1 xl:grid-cols-[minmax(0,1fr)_minmax(17rem,0.75fr)]"
+      <WorkspacePane
+        title="Requirements Agent"
+        repository={`${project.owner}/${project.name}`}
+        label="Requirements Agent workspace"
       >
-        <div className="flex min-h-136 min-w-0 flex-col">
-          <header className="border-b border-stone-200 px-5 py-4 dark:border-stone-800">
-            <h2 className="text-base font-semibold">Chat</h2>
-            <p className="mt-1 font-mono text-xs wrap-anywhere text-stone-600 dark:text-stone-400">
-              {project.owner}/{project.name}
-            </p>
-          </header>
+        {actionError && (
+          <p role="alert" className="agent-error mb-3">
+            {actionError}
+          </p>
+        )}
+        <WorkflowBoard
+          contextLabel="Tasks"
+          context={
+            <>
+              <div className="workflow-card">
+                {tasksError && (
+                  <LoadError message={tasksError} retry={reloadTasks} />
+                )}
+                {!tasks && !tasksError && (
+                  <p role="status" className="mt-3 text-sm">
+                    Loading tasks…
+                  </p>
+                )}
+                {tasks?.length === 0 && (
+                  <p className="mt-3 text-sm text-stone-600 dark:text-stone-400">
+                    Applied proposals appear here.
+                  </p>
+                )}
+                <ul className="grid max-h-56 gap-1 overflow-y-auto">
+                  {tasks?.map((item) => (
+                    <li key={item.id} className="min-w-0">
+                      <button
+                        type="button"
+                        className="agent-list-item grid gap-1 wrap-anywhere"
+                        aria-pressed={taskId === item.id}
+                        disabled={running}
+                        onClick={() => selectTask(item.id)}
+                      >
+                        <span>{item.title}</span>
+                        <span className="text-xs font-normal">
+                          {item.layer && `${taskLayers[item.layer]} · `}
+                          {taskStatuses[item.status]}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <div
+                id="requirements-detail"
+                tabIndex={-1}
+                className="focus-visible:outline-2 focus-visible:outline-emerald-600"
+              >
+                {taskError && (
+                  <LoadError message={taskError} retry={reloadTasks} />
+                )}
+                {taskId !== undefined && !selectedTask && !taskError && (
+                  <p role="status" className="mt-3 text-sm">
+                    Loading task…
+                  </p>
+                )}
+                {selectedTask && (
+                  <div className="workflow-card">
+                    <TaskDetail
+                      key={selectedTask.id}
+                      task={selectedTask}
+                      disabled={running}
+                      onOpenTask={selectTask}
+                      onStatusChange={changeStatus}
+                    />
+                  </div>
+                )}
+              </div>
+            </>
+          }
+          outputLabel="Proposals"
+          output={
+            proposals.length ? (
+              proposals.map((turn) => (
+                <div
+                  key={turn.id}
+                  id={`proposal-${turn.id}`}
+                  tabIndex={-1}
+                  className="workflow-card"
+                >
+                  <ProposalCard
+                    proposal={turn.proposal}
+                    disabled={running}
+                    onApply={() => apply(turn.id)}
+                    onOpen={selectTask}
+                  />
+                </div>
+              ))
+            ) : (
+              <p className="workflow-hint">
+                {chatError
+                  ? "Could not load this session’s proposals."
+                  : sessionId !== undefined && !currentChat
+                    ? "Loading proposals…"
+                    : "Task proposals appear here after the agent drafts one."}
+              </p>
+            )
+          }
+        >
           <div
             ref={log}
             role="log"
@@ -356,12 +456,9 @@ export function RequirementsWorkspace({
                   </p>
                 )}
                 {turn.proposal && (
-                  <ProposalCard
-                    proposal={turn.proposal}
-                    disabled={running}
-                    onApply={() => apply(turn.id)}
-                    onOpen={selectTask}
-                  />
+                  <LaneLink lane="output" targetId={`proposal-${turn.id}`}>
+                    View proposal
+                  </LaneLink>
                 )}
               </article>
             ))}
@@ -371,11 +468,6 @@ export function RequirementsWorkspace({
               </p>
             )}
           </div>
-          {actionError && (
-            <p role="alert" className="agent-error px-5 pb-3">
-              {actionError}
-            </p>
-          )}
           {sessionId !== undefined && (
             <form
               onSubmit={send}
@@ -437,61 +529,8 @@ export function RequirementsWorkspace({
               </button>
             </form>
           )}
-        </div>
-        <section
-          aria-labelledby="requirements-tasks"
-          className="min-w-0 border-t border-stone-200 p-4 xl:border-t-0 xl:border-l dark:border-stone-800"
-        >
-          <h2 id="requirements-tasks" className="text-base font-semibold">
-            Tasks
-          </h2>
-          {tasksError && <LoadError message={tasksError} retry={reloadTasks} />}
-          {!tasks && !tasksError && (
-            <p role="status" className="mt-3 text-sm">
-              Loading tasks…
-            </p>
-          )}
-          {tasks?.length === 0 && (
-            <p className="mt-3 text-sm text-stone-600 dark:text-stone-400">
-              Applied proposals appear here.
-            </p>
-          )}
-          <ul className="mt-3 grid max-h-56 gap-1 overflow-y-auto">
-            {tasks?.map((item) => (
-              <li key={item.id} className="min-w-0">
-                <button
-                  type="button"
-                  className="agent-list-item grid gap-1 wrap-anywhere"
-                  aria-pressed={taskId === item.id}
-                  disabled={running}
-                  onClick={() => selectTask(item.id)}
-                >
-                  <span>{item.title}</span>
-                  <span className="text-xs font-normal">
-                    {item.layer && `${taskLayers[item.layer]} · `}
-                    {taskStatuses[item.status]}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-          {taskError && <LoadError message={taskError} retry={reloadTasks} />}
-          {taskId !== undefined && !selectedTask && !taskError && (
-            <p role="status" className="mt-3 text-sm">
-              Loading task…
-            </p>
-          )}
-          {selectedTask && (
-            <TaskDetail
-              key={selectedTask.id}
-              task={selectedTask}
-              disabled={running}
-              onOpenTask={selectTask}
-              onStatusChange={changeStatus}
-            />
-          )}
-        </section>
-      </section>
+        </WorkflowBoard>
+      </WorkspacePane>
     </>
   );
 }
@@ -509,13 +548,24 @@ function ProposalCard({
 }) {
   const savedId = proposal.applied_task_id;
   return (
-    <section className="min-w-0 space-y-3 rounded-xl border border-emerald-200 px-4 py-3 dark:border-emerald-900">
-      <p className="text-xs font-semibold">
-        {proposal.operation === "create" ? "Proposed task" : "Proposed update"}{" "}
-        · {taskStatuses[proposal.status]}
+    <section className="grid min-w-0 gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="workflow-state" data-state={proposal.state}>
+          {proposal.state === "pending" ? "Draft" : proposal.state}
+        </span>
+        <span className="text-xs text-stone-600 dark:text-stone-400">
+          {proposal.operation === "create"
+            ? "Proposed task"
+            : "Proposed update"}
+        </span>
+      </div>
+      <h3 className="text-base font-semibold wrap-anywhere">
+        {proposal.title}
+      </h3>
+      <p className="text-xs text-stone-600 dark:text-stone-400">
+        {taskStatuses[proposal.status]}
         {proposal.ticket_type && ` · ${ticketTypeLabels[proposal.ticket_type]}`}
       </p>
-      <h3 className="font-semibold wrap-anywhere">{proposal.title}</h3>
       <TaskMarkdown>{proposal.body_markdown}</TaskMarkdown>
       {proposal.state === "pending" && (
         <button
@@ -527,18 +577,15 @@ function ProposalCard({
           Apply
         </button>
       )}
-      {proposal.state === "superseded" && (
-        <p className="text-sm">Replaced by a newer proposal</p>
-      )}
       {savedId !== null && (
-        <button
-          type="button"
-          className="agent-secondary"
-          onClick={() => onOpen(savedId)}
+        <LaneLink
+          lane="context"
+          targetId="requirements-detail"
           disabled={disabled}
+          onClick={() => onOpen(savedId)}
         >
           View saved task
-        </button>
+        </LaneLink>
       )}
     </section>
   );

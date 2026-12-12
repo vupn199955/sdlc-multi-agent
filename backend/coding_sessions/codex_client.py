@@ -1,9 +1,9 @@
 from fastapi import HTTPException
 from openai_codex import ApprovalMode, Codex, Sandbox, Thread
-from openai_codex.types import TurnStatus
+from openai_codex.types import Turn, TurnStatus
 from pydantic import ValidationError
 
-from codex_runtime import codex_client, completed_turn_text
+from codex_runtime import codex_client, completed_turn_text, read_thread_turns
 
 from .constants import TURN_INSTRUCTIONS
 from .schemas import ChatMessage, CompletionReport
@@ -19,9 +19,9 @@ def completion_report(text: str) -> CompletionReport | None:
     return None
 
 
-def read_chat(thread: Thread, *, structured: bool) -> list[ChatMessage]:
+def _format_chat(turns: list[Turn], *, structured: bool) -> list[ChatMessage]:
     messages = []
-    for turn in thread.read(include_turns=True).thread.turns:
+    for turn in turns:
         reply = None
         for entry in turn.items:
             item = entry.root
@@ -46,18 +46,17 @@ def read_chat(thread: Thread, *, structured: bool) -> list[ChatMessage]:
     return messages
 
 
+def read_chat(thread: Thread, *, structured: bool) -> list[ChatMessage]:
+    return _format_chat(thread.read(include_turns=True).thread.turns, structured=structured)
+
+
 def run_turn(thread: Thread, message: str) -> tuple[bool, CompletionReport | None]:
     completed, text = completed_turn_text(thread.turn(message, output_schema=CompletionReport.model_json_schema()))
     return completed, completion_report(text or "") if completed else None
 
 
 def read_saved_chat(cwd: str, thread_id: str, *, structured: bool) -> list[ChatMessage]:
-    with codex_client(cwd) as codex:
-        thread = codex.thread_resume(
-            thread_id, cwd=cwd, sandbox=Sandbox.read_only,
-            approval_mode=ApprovalMode.deny_all, include_turns=False,
-        )
-        return read_chat(thread, structured=structured)
+    return _format_chat(read_thread_turns(cwd, thread_id), structured=structured)
 
 
 def open_task_thread(codex: Codex, cwd: str, thread_id: str | None) -> Thread:

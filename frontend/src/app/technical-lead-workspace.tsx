@@ -8,6 +8,7 @@ import {
   getTechnicalLeadChat,
   listRequirementsTasks,
   listTechnicalLeadSessions,
+  type Project,
   type RequirementsTask,
   type RequirementsTaskSummary,
   runTechnicalReview,
@@ -19,16 +20,19 @@ import {
 } from "@/services/api";
 import { reviewOutcomes, TaskDetail, taskLayers } from "./project-task-detail";
 import { TaskMarkdown } from "./task-markdown";
+import { LaneLink, WorkflowBoard } from "./workflow-board";
+import { WorkspacePane } from "./workspace-pane";
 
 export function TechnicalLeadWorkspace({
-  projectId,
+  project,
   running,
   onRunningChange,
 }: {
-  projectId: number;
+  project: Project;
   running: boolean;
   onRunningChange: (running: boolean) => void;
 }) {
+  const projectId = project.id;
   const [sessions, setSessions] = useState<TechnicalLeadSession[]>();
   const [stories, setStories] = useState<RequirementsTaskSummary[]>();
   const [sessionId, setSessionId] = useState<number>();
@@ -197,13 +201,18 @@ export function TechnicalLeadWorkspace({
 
   const detail = ticket ?? story;
   const locked = Boolean(turns?.length);
+  const reviews = (turns ?? [])
+    .flatMap((turn) =>
+      turn.review ? [{ id: turn.id, review: turn.review }] : [],
+    )
+    .reverse();
   const composerDisabled = running || !story || Boolean(chatError);
 
   return (
     <>
       <section
         aria-labelledby="technical-lead-sessions"
-        className="border-b border-stone-200 bg-stone-50 p-4 md:col-start-1 md:row-start-2 md:border-r md:border-b-0 dark:border-stone-800 dark:bg-stone-900/60"
+        className="min-w-0 border-y border-stone-200 p-4 md:col-start-1 md:row-start-2 md:border-b-0 dark:border-stone-800"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 id="technical-lead-sessions" className="text-sm font-semibold">
@@ -252,22 +261,117 @@ export function TechnicalLeadWorkspace({
           ))}
         </ul>
       </section>
-      <section
-        aria-label="Technical Lead Agent workspace"
-        className="grid min-w-0 md:col-start-2 md:row-span-2 md:row-start-1 xl:grid-cols-[minmax(0,1fr)_minmax(17rem,0.75fr)]"
+      <WorkspacePane
+        title="Technical Lead Agent"
+        repository={`${project.owner}/${project.name}`}
+        label="Technical Lead Agent workspace"
       >
-        <div className="flex min-h-136 min-w-0 flex-col">
-          <header className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 px-5 py-4 dark:border-stone-800">
-            <h2 className="text-base font-semibold">Story discussion</h2>
+        {actionError && (
+          <p role="alert" className="agent-error mb-3">
+            {actionError}
+          </p>
+        )}
+        <WorkflowBoard
+          contextLabel="Story"
+          context={
+            <>
+              {sessionId === undefined && (
+                <p className="workflow-hint">
+                  Start a session to choose a story.
+                </p>
+              )}
+              {current && stories && !locked && (
+                <div className="workflow-card grid gap-1">
+                  <label
+                    htmlFor="technical-lead-story-select"
+                    className="text-sm font-semibold"
+                  >
+                    Load a story
+                  </label>
+                  <select
+                    id="technical-lead-story-select"
+                    className="agent-field"
+                    value={story?.id ?? ""}
+                    disabled={running || !stories.length}
+                    onChange={(event) => loadStory(Number(event.target.value))}
+                  >
+                    <option value="" disabled>
+                      Select a saved story
+                    </option>
+                    {stories.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        #{item.id} {item.title}
+                      </option>
+                    ))}
+                  </select>
+                  {stories.length === 0 && (
+                    <p className="text-sm">
+                      Save a story in the Requirements Agent first.
+                    </p>
+                  )}
+                </div>
+              )}
+              {busy === "load" && (
+                <p role="status" className="mt-3 text-sm">
+                  Loading story…
+                </p>
+              )}
+              {busy === "ticket" && (
+                <p role="status" className="mt-3 text-sm">
+                  Loading ticket…
+                </p>
+              )}
+              {detail && (
+                <div className="workflow-card">
+                  <TaskDetail
+                    key={detail.id}
+                    task={detail}
+                    disabled={running}
+                    onOpenTask={openTask}
+                  />
+                </div>
+              )}
+            </>
+          }
+          outputLabel="Reviews"
+          output={
+            reviews.length ? (
+              reviews.map((turn) => (
+                <div
+                  key={turn.id}
+                  id={`review-${turn.id}`}
+                  tabIndex={-1}
+                  className="workflow-card"
+                >
+                  <ReviewCard
+                    review={turn.review}
+                    disabled={running}
+                    onApply={() => apply(turn.id)}
+                    onOpen={openTask}
+                  />
+                </div>
+              ))
+            ) : (
+              <p className="workflow-hint">
+                {chatError
+                  ? "Could not load this session’s reviews."
+                  : sessionId !== undefined && !current
+                    ? "Loading reviews…"
+                    : "Run a technical review to see its outcome and draft tickets."}
+              </p>
+            )
+          }
+        >
+          <div className="flex justify-end border-b border-stone-200 px-4 py-3 dark:border-stone-800">
             <button
               type="button"
-              className="agent-primary"
+              className="agent-secondary"
               disabled={composerDisabled}
               onClick={review}
             >
               {busy === "review" ? "Reviewing…" : "Run technical review"}
             </button>
-          </header>
+          </div>
           {chatError && <LoadError message={chatError} retry={reloadChat} />}
           <div
             ref={log}
@@ -286,7 +390,10 @@ export function TechnicalLeadWorkspace({
               </p>
             )}
             {current && !story && (
-              <p className="text-sm">Load a story to start the discussion.</p>
+              <p className="text-sm">
+                Choose a story to start the discussion.{" "}
+                <LaneLink lane="context">Open Story</LaneLink>
+              </p>
             )}
             {story && !turns?.length && (
               <p className="text-sm">
@@ -308,12 +415,9 @@ export function TechnicalLeadWorkspace({
                   <p className="text-sm">No reply recorded yet.</p>
                 )}
                 {turn.review && (
-                  <ReviewCard
-                    review={turn.review}
-                    disabled={running}
-                    onApply={() => apply(turn.id)}
-                    onOpen={openTask}
-                  />
+                  <LaneLink lane="output" targetId={`review-${turn.id}`}>
+                    View review
+                  </LaneLink>
                 )}
               </article>
             ))}
@@ -323,11 +427,6 @@ export function TechnicalLeadWorkspace({
               </p>
             )}
           </div>
-          {actionError && (
-            <p role="alert" className="agent-error px-5 pb-3">
-              {actionError}
-            </p>
-          )}
           <form
             onSubmit={send}
             className="grid gap-2 border-t border-stone-200 p-4 dark:border-stone-800"
@@ -355,65 +454,8 @@ export function TechnicalLeadWorkspace({
               Send message
             </button>
           </form>
-        </div>
-        <aside
-          aria-labelledby="technical-lead-story"
-          className="min-w-0 border-t border-stone-200 p-4 xl:border-t-0 xl:border-l dark:border-stone-800"
-        >
-          <h2 id="technical-lead-story" className="text-base font-semibold">
-            Story
-          </h2>
-          {current && stories && !locked && (
-            <div className="mt-3 grid gap-1">
-              <label
-                htmlFor="technical-lead-story-select"
-                className="text-sm font-semibold"
-              >
-                Load a story
-              </label>
-              <select
-                id="technical-lead-story-select"
-                className="agent-field"
-                value={story?.id ?? ""}
-                disabled={running || !stories.length}
-                onChange={(event) => loadStory(Number(event.target.value))}
-              >
-                <option value="" disabled>
-                  Select a saved story
-                </option>
-                {stories.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    #{item.id} {item.title}
-                  </option>
-                ))}
-              </select>
-              {stories.length === 0 && (
-                <p className="text-sm">
-                  Save a story in the Requirements Agent first.
-                </p>
-              )}
-            </div>
-          )}
-          {busy === "load" && (
-            <p role="status" className="mt-3 text-sm">
-              Loading story…
-            </p>
-          )}
-          {busy === "ticket" && (
-            <p role="status" className="mt-3 text-sm">
-              Loading ticket…
-            </p>
-          )}
-          {detail && (
-            <TaskDetail
-              key={detail.id}
-              task={detail}
-              disabled={running}
-              onOpenTask={openTask}
-            />
-          )}
-        </aside>
-      </section>
+        </WorkflowBoard>
+      </WorkspacePane>
     </>
   );
 }
@@ -443,13 +485,19 @@ function ReviewCard({
   onOpen: (id: number) => void;
 }) {
   return (
-    <section className="grid min-w-0 gap-3 rounded-xl border border-emerald-200 px-4 py-3 dark:border-emerald-900">
-      <h3 className="font-semibold">
-        {reviewOutcomes[review.outcome]} ·{" "}
-        {review.state === "applied"
-          ? "Review applied"
-          : "Technical review draft"}
-      </h3>
+    <section className="grid min-w-0 gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="workflow-state" data-state={review.outcome}>
+          {reviewOutcomes[review.outcome]}
+        </span>
+        <h3 className="text-sm font-semibold">
+          {review.state === "applied"
+            ? "Review applied"
+            : review.state === "superseded"
+              ? "Superseded review"
+              : "Technical review draft"}
+        </h3>
+      </div>
       <div className="space-y-1">
         <h4 className="text-xs font-semibold">Story comment</h4>
         <TaskMarkdown>{review.comment_markdown}</TaskMarkdown>
@@ -476,30 +524,25 @@ function ReviewCard({
           Apply review
         </button>
       )}
-      {review.state === "superseded" && (
-        <p className="text-sm">Replaced by a newer review.</p>
-      )}
       {review.applied?.tickets.map((saved) => (
-        <button
+        <LaneLink
           key={saved.id}
-          type="button"
-          className="agent-secondary justify-self-start"
+          lane="context"
           disabled={disabled}
           onClick={() => onOpen(saved.id)}
         >
           View ticket #{saved.id}
-        </button>
+        </LaneLink>
       ))}
       {review.applied?.existing_tickets.map((saved) => (
-        <button
+        <LaneLink
           key={saved.id}
-          type="button"
-          className="agent-secondary justify-self-start"
+          lane="context"
           disabled={disabled}
           onClick={() => onOpen(saved.id)}
         >
           View existing ticket #{saved.id}
-        </button>
+        </LaneLink>
       ))}
     </section>
   );

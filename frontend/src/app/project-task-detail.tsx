@@ -65,7 +65,7 @@ export function TaskDetail({
   }
 
   return (
-    <section className="mt-4 grid gap-3 border-t border-stone-200 pt-4 dark:border-stone-800">
+    <section className="grid gap-3">
       <div className="space-y-1">
         <h3 className="font-semibold wrap-anywhere">{task.title}</h3>
         <p className="text-xs text-stone-600 dark:text-stone-400">

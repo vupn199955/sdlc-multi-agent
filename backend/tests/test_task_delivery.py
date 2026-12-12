@@ -9,12 +9,12 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
+from openai_codex.models import ItemCompletedNotification
+from openai_codex.types import TurnCompletedNotification, TurnStatus
 from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
-
-from coding_agent import ItemCompletedNotification, TurnCompletedNotification, TurnStatus
+from coding_sessions.task_git import TaskGitError, run_command
 from main import app
-from task_git import TaskGitError, run_command
 
 
 class TaskDeliveryTests(unittest.TestCase):
@@ -59,9 +59,9 @@ class TaskDeliveryTests(unittest.TestCase):
                 (1, "example", "project", str(self.remote), str(self.clone)),
             )
         self.engine = engine
-        self.enterContext(patch("coding_agent.project_engine", return_value=engine))
-        self.enterContext(patch("coding_agent.codex_client", self.codex_client))
-        self.enterContext(patch("task_git.run_command", self.run_task_command))
+        self.enterContext(patch("database.project_engine", return_value=engine))
+        self.enterContext(patch("coding_sessions.codex_client.codex_client", self.codex_client))
+        self.enterContext(patch("coding_sessions.task_git.run_command", self.run_task_command))
         self.client = self.enterContext(TestClient(app))
         self.cwd_seen = []
         self.threads = {}

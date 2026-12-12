@@ -5,11 +5,9 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-logger = logging.getLogger(__name__)
+from .constants import COMMAND_TIMEOUT_SECONDS, GITHUB_ENV_KEYS, GIT_ENV_KEYS
 
-GIT_ENV_KEYS = {"PATH", "HOME", "LANG", "TMPDIR", "SSH_AUTH_SOCK", "SYSTEMROOT", "XDG_CONFIG_HOME"}
-GITHUB_ENV_KEYS = {"GH_CONFIG_DIR", "GH_TOKEN", "GITHUB_TOKEN"}
-COMMAND_TIMEOUT_SECONDS = 90
+logger = logging.getLogger(__name__)
 
 
 class TaskGitError(Exception):

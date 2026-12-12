@@ -1,72 +1,29 @@
 import logging
 import os
-import re
 import shutil
 import signal
 import subprocess
 import tempfile
 from contextlib import suppress
-from datetime import datetime
-from functools import lru_cache
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, status
-from pydantic import BaseModel
-from sqlalchemy import column, create_engine, select, table
-from sqlalchemy.dialects.postgresql import insert
+from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 
-from settings import database_url, projects_clone_root
+import database
+from settings import projects_clone_root
+
+from . import repository
+from .constants import CLONE_TIMEOUT_SECONDS, DUPLICATE_MESSAGE, SSH_URL_PATTERN
+from .schemas import ProjectResponse
 
 logger = logging.getLogger(__name__)
-router = APIRouter()
-CLONE_TIMEOUT_SECONDS = 120
-SSH_URL_PATTERN = re.compile(
-    r"(?:git@github\.com:|ssh://git@github\.com/)"
-    r"(?P<owner>[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?)/"
-    r"(?P<name>[a-zA-Z0-9_.-]{1,100})\.git",
-    re.ASCII,
-)
-projects = table(
-    "projects",
-    column("id"),
-    column("owner"),
-    column("name"),
-    column("ssh_url"),
-    column("clone_path"),
-    column("created_at"),
-    schema="public",
-)
 
 
-class ProjectCreate(BaseModel):
-    ssh_url: str
-
-
-class ProjectResponse(BaseModel):
-    id: int
-    owner: str
-    name: str
-    ssh_url: str
-    created_at: datetime
-
-
-@lru_cache
-def project_engine():
-    return create_engine(
-        database_url(),
-        pool_pre_ping=True,
-        connect_args={"connect_timeout": 5},
-        hide_parameters=True,
-    )
-
-
-@router.get("/projects")
 def list_projects() -> list[ProjectResponse]:
     try:
-        with project_engine().connect() as connection:
-            rows = connection.execute(select(projects).order_by(projects.c.owner, projects.c.name))
-            return [ProjectResponse.model_validate(row) for row in rows.mappings()]
+        with database.project_engine().connect() as connection:
+            return [ProjectResponse.model_validate(row) for row in repository.list_projects(connection)]
     except (RuntimeError, SQLAlchemyError, ValueError) as error:
         logger.exception("Could not list projects")
         raise HTTPException(500, "Could not load projects. Check the backend logs.") from error
@@ -102,41 +59,34 @@ def clone_repository(ssh_url: str, destination: Path) -> None:
         )
 
 
-@router.post("/projects", status_code=status.HTTP_201_CREATED)
-def create_project(payload: ProjectCreate) -> ProjectResponse:
-    match = SSH_URL_PATTERN.fullmatch(payload.ssh_url.strip())
+def create_project(ssh_url: str) -> ProjectResponse:
+    match = SSH_URL_PATTERN.fullmatch(ssh_url.strip())
     if match is None or match["name"] in {".", ".."}:
         raise HTTPException(422, "Enter a GitHub SSH URL such as git@github.com:owner/repo.git.")
 
     owner, name = match["owner"].lower(), match["name"].lower()
     ssh_url = f"git@github.com:{owner}/{name}.git"
-    find_project = select(projects).where(projects.c.ssh_url == ssh_url)
-    duplicate_message = "This repository is already onboarded."
     destination = None
     keep_clone = False
 
     try:
-        engine = project_engine()
+        engine = database.project_engine()
         with engine.connect() as connection:
-            if connection.execute(find_project).first() is not None:
-                raise HTTPException(409, duplicate_message)
+            if repository.find_by_ssh_url(connection, ssh_url) is not None:
+                raise HTTPException(409, DUPLICATE_MESSAGE)
 
         clone_root = projects_clone_root()
         clone_root.mkdir(parents=True, exist_ok=True)
         destination = Path(tempfile.mkdtemp(prefix=f"{owner}-{name}-", dir=clone_root))
         clone_repository(ssh_url, destination)
 
-        statement = (
-            insert(projects)
-            .values(owner=owner, name=name, ssh_url=ssh_url, clone_path=str(destination))
-            .on_conflict_do_nothing(index_elements=[projects.c.ssh_url])
-            .returning(*projects.c)
-        )
         try:
             with engine.connect() as connection:
-                project = connection.execute(statement).mappings().one_or_none()
+                project = repository.insert_project(
+                    connection, owner=owner, name=name, ssh_url=ssh_url, clone_path=str(destination),
+                )
                 if project is None:
-                    raise HTTPException(409, duplicate_message)
+                    raise HTTPException(409, DUPLICATE_MESSAGE)
                 keep_clone = True
                 connection.commit()
         except SQLAlchemyError:
@@ -146,12 +96,12 @@ def create_project(payload: ProjectCreate) -> ProjectResponse:
             # A lost connection can hide a successful commit. Keep the clone
             # if a fresh connection cannot establish what happened.
             with engine.connect() as connection:
-                project = connection.execute(find_project).mappings().one_or_none()
+                project = repository.find_by_ssh_url(connection, ssh_url)
             if project is None:
                 raise
             if project["clone_path"] != str(destination):
                 keep_clone = False
-                raise HTTPException(409, duplicate_message) from None
+                raise HTTPException(409, DUPLICATE_MESSAGE) from None
 
         return ProjectResponse.model_validate(project)
     except (OSError, RuntimeError, SQLAlchemyError, ValueError) as error:

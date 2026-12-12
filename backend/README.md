@@ -88,9 +88,17 @@ follow-ups. Conversations created before worktree support are read-only.
 
 ## Project Structure
 
-- `main.py` - Your FastAPI application
-- `coding_agent.py` - Project-scoped sessions and the Codex Python SDK integration
-- `pyproject.toml` - Project dependencies
+- `main.py` configures FastAPI and registers the feature routers.
+- `projects/` handles project listing and GitHub repository onboarding.
+- `coding_sessions/` handles project-scoped sessions. `codex_client.py` wraps the
+  Codex SDK, `publishing.py` coordinates delivery, and `task_git.py` runs Git and
+  GitHub commands.
+- `settings.py` loads environment configuration, `database.py` creates the
+  shared SQLAlchemy engine, and `alembic/` contains the migrations.
+
+Each feature keeps HTTP endpoints in `router.py`, request and response models
+in `schemas.py`, application workflows in `service.py`, SQL queries in
+`repository.py`, and feature constants in `constants.py`.
 
 ## Learn More
 

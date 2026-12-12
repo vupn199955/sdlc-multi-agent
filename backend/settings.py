@@ -9,6 +9,23 @@ WORKSPACE_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(WORKSPACE_ROOT / ".env", interpolate=False)
 
 
+def cors_allowed_origins() -> list[str]:
+    configured_origins = os.getenv("CORS_ALLOWED_ORIGINS")
+    if configured_origins is None:
+        return [
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+            "http://localhost:3001",
+            "http://127.0.0.1:3001",
+        ]
+
+    origins = [origin for entry in configured_origins.split(",") if (origin := entry.strip())]
+    if "*" in origins:
+        raise ValueError("CORS_ALLOWED_ORIGINS must list exact frontend origins.")
+
+    return origins
+
+
 def database_url() -> URL:
     required = ("POSTGRES_DB", "POSTGRES_USER", "POSTGRES_PASSWORD")
     missing = [variable for variable in required if not os.getenv(variable)]

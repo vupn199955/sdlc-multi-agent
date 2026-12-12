@@ -1,6 +1,7 @@
 "use client";
 
 import { type SubmitEvent, useState } from "react";
+import { createProject } from "@/services/api";
 
 type Feedback = {
   kind: "success" | "error";
@@ -18,33 +19,19 @@ export default function Home() {
     setFeedback(undefined);
 
     try {
-      const response = await fetch("/api/projects", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ssh_url: sshUrl.trim() }),
-      });
-      const result = await response.json();
-
-      if (!response.ok) {
-        setFeedback({
-          kind: "error",
-          message:
-            typeof result.detail === "string"
-              ? result.detail
-              : "Enter a GitHub SSH URL to continue.",
-        });
-        return;
-      }
-
+      const project = await createProject(sshUrl);
       setSshUrl("");
       setFeedback({
         kind: "success",
-        message: `${result.owner}/${result.name} was cloned and saved.`,
+        message: `${project.owner}/${project.name} was cloned and saved.`,
       });
-    } catch {
+    } catch (error) {
       setFeedback({
         kind: "error",
-        message: "Could not reach the onboarding service. Try again.",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Could not reach the onboarding service. Try again.",
       });
     } finally {
       setIsSubmitting(false);

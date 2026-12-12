@@ -32,6 +32,12 @@ root, run `docker compose down` to stop PostgreSQL and keep its data volume.
 uv run fastapi dev --host 127.0.0.1 --port 8000
 ```
 
+FastAPI allows browser requests from `localhost` and `127.0.0.1` on ports
+`3000` and `3001` by default. To use a different frontend origin, set
+`CORS_ALLOWED_ORIGINS` in the project-root `.env` to a comma-separated list of
+exact origins, including the scheme and port when applicable. This list
+replaces the defaults. Restart FastAPI after making changes.
+
 ### Onboard a GitHub project
 
 Set `PROJECTS_CLONE_ROOT=./.local/projects` in the project-root `.env` or
@@ -43,10 +49,11 @@ Git and SSH must be available on the host, GitHub must be in the user's SSH
 known hosts, and a passphrase-protected key should be loaded in the SSH agent.
 Use `ssh -T git@github.com` to check your GitHub SSH setup.
 
-From `frontend/`, run `npm run dev -- --hostname 127.0.0.1` and open
-http://localhost:3000. Paste the repository's SSH clone URL and submit the
-form. The backend waits up to two minutes for Git and records the project
-after the clone succeeds. The onboarding endpoint is intended for local use.
+From `frontend/`, copy `.env.example` to `.env.local`, then run
+`npm run dev -- --hostname 127.0.0.1` and open the URL Next.js prints.
+Paste the repository's SSH clone URL and submit the form. The backend waits
+up to two minutes for Git and records the project after the clone succeeds.
+The onboarding endpoint is intended for local use.
 
 ### Deploy to FastAPI Cloud
 

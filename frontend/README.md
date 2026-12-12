@@ -2,7 +2,14 @@ This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-
 
 ## Getting Started
 
-First, run the development server:
+From `frontend/`, copy `.env.example` to `.env.local` and set
+`NEXT_PUBLIC_API_BASE_URL` to the FastAPI base URL that the browser can reach.
+The local default in the example is `http://127.0.0.1:8000`. Restart the
+development server after changing the URL. For production, set it before
+building and rebuild the frontend when the value changes.
+
+Start FastAPI and configure the allowed frontend origins using the
+[backend setup instructions](../backend/README.md). Then run the development server:
 
 ```bash
 npm run dev

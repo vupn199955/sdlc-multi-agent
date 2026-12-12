@@ -184,6 +184,7 @@ export type TaskStatus =
   | "in_progress"
   | "done";
 
+export type TicketType = "story" | "task" | "bug";
 export type TaskLayer = "frontend" | "backend";
 export type ReviewOutcome = "blocked" | "ready";
 
@@ -191,6 +192,7 @@ export type RequirementsTaskSummary = {
   id: number;
   title: string;
   status: TaskStatus;
+  ticket_type: TicketType;
   parent_task_id: number | null;
   layer: TaskLayer | null;
 };
@@ -217,6 +219,7 @@ export type RequirementsProposal = {
   title: string;
   body_markdown: string;
   status: TaskStatus;
+  ticket_type: TicketType | null;
   state: "pending" | "superseded" | "applied";
   applied_task_id: number | null;
 };

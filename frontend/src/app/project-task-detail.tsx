@@ -6,6 +6,7 @@ import type {
   ReviewOutcome,
   TaskLayer,
   TaskStatus,
+  TicketType,
 } from "@/services/api";
 import { TaskMarkdown } from "./task-markdown";
 
@@ -15,6 +16,12 @@ export const taskStatuses: Record<TaskStatus, string> = {
   todo: "To do",
   in_progress: "In progress",
   done: "Done",
+};
+
+export const ticketTypeLabels: Record<TicketType, string> = {
+  story: "User story",
+  task: "Task",
+  bug: "Bug",
 };
 
 export const taskLayers: Record<TaskLayer, string> = {

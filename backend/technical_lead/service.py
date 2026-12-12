@@ -122,7 +122,7 @@ def apply_review(project_id: int, session_id: int, turn_id: int) -> AppliedRevie
         )
         created = [
             TaskSummary.model_validate(tasks.create_task(
-                conn, project_id, parent_task_id=story_id, status="todo", **ticket.model_dump(),
+                conn, project_id, parent_task_id=story_id, status="todo", ticket_type="task", **ticket.model_dump(),
             ))
             for ticket in draft.tickets
         ]

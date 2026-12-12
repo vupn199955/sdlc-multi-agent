@@ -19,6 +19,7 @@ from sqlalchemy import create_engine, delete, insert
 from main import app
 from projects import repository as projects
 from requirements import repository as tasks
+from technical_lead import repository as reviews
 from technical_lead.schemas import AgentReply
 
 
@@ -177,8 +178,22 @@ class TechnicalLeadWorkspaceTests(unittest.TestCase):
                 for ticket in parent["children"]:
                     detail = self.get_story(ticket["id"])
                     self.assertEqual((detail["parent_task_id"], detail["status"]), (story, "todo"))
+                    self.assertEqual(detail["ticket_type"], "task")
                     self.assertIn("## Acceptance criteria", detail["body_markdown"])
                     self.assertEqual(self.select_story(self.new_session(), ticket["id"]).status_code, 409)
+
+    def test_applied_review_reopens_legacy_ticket_snapshots(self):
+        session = self.new_session(self.story)
+        turn = self.review(session, "frontend")
+        applied = self.apply(session, turn).json()
+        legacy_tickets = [{key: value for key, value in ticket.items() if key != "ticket_type"} for ticket in applied["tickets"]]
+        with self.engine.begin() as conn:
+            reviews.save_turn(conn, turn["id"], applied={**applied, "tickets": legacy_tickets})
+
+        reopened = self.client.get(session)
+        self.assertEqual(reopened.status_code, 200, reopened.text)
+        self.assertEqual(reopened.json()["turns"][-1]["review"]["applied"], applied)
+        self.assertEqual(self.apply(session, turn).json(), applied)
 
     def test_discussion_binds_story_and_repeat_reviews_add_only_missing_layers(self):
         session = self.new_session()

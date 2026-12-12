@@ -15,7 +15,7 @@ def open_thread(codex: Codex, cwd: str, thread_id: str | None) -> Thread:
 
 
 def run_turn(thread: Thread, message: str, task: Task | None) -> AgentReply:
-    context = task.model_dump(include={"id", "title", "body_markdown", "status"}) if task else None
+    context = task.model_dump(include={"id", "title", "body_markdown", "status", "ticket_type"}) if task else None
     inputs = [
         TextInput(text=f"App context for this turn (selected task JSON):\n{json.dumps(context, ensure_ascii=False)}"),
         TextInput(text=message),

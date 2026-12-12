@@ -1,9 +1,10 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 Status = Literal["analyzing", "backlog", "todo", "in_progress", "done"]
+TicketType = Literal["story", "task", "bug"]
 TaskLayer = Literal["frontend", "backend"]
 ReviewOutcome = Literal["blocked", "ready"]
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
@@ -17,6 +18,7 @@ class ProposalDraft(BaseModel):
     title: Title
     body_markdown: Markdown
     status: Status
+    ticket_type: TicketType | None
 
 
 class AgentReply(BaseModel):
@@ -46,8 +48,16 @@ class TaskSummary(BaseModel):
     id: int
     title: str
     status: Status
+    ticket_type: TicketType
     parent_task_id: int | None = None
     layer: TaskLayer | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def classify_legacy_snapshot(cls, value: object) -> object:
+        if isinstance(value, dict) and "ticket_type" not in value:
+            return {**value, "ticket_type": "task" if value.get("parent_task_id") is not None else "story"}
+        return value
 
 
 class TaskComment(BaseModel):
@@ -67,6 +77,7 @@ class Task(TaskSummary):
 
 
 class Proposal(ProposalDraft):
+    ticket_type: TicketType | None = None
     task_id: int | None
     state: Literal["pending", "superseded", "applied"]
     applied_task_id: int | None

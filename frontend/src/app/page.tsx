@@ -5,6 +5,7 @@ import { createProject, listProjects, type Project } from "@/services/api";
 import { ProjectWorkspace } from "./project-workspace";
 import { RequirementsWorkspace } from "./requirements-workspace";
 import { TechnicalLeadWorkspace } from "./technical-lead-workspace";
+import { TicketBoard } from "./ticket-board";
 
 const workspaceNames = {
   project: "Project workspace",
@@ -237,7 +238,7 @@ export default function Home() {
             />
           ) : selectedProject ? (
             <section
-              className="min-h-100 p-6 sm:p-8"
+              className="min-h-100 min-w-0 p-6 sm:p-8"
               aria-labelledby="project-heading"
             >
               <h2
@@ -283,6 +284,10 @@ export default function Home() {
                   </span>
                 </button>
               </div>
+              <TicketBoard
+                key={selectedProject.id}
+                projectId={selectedProject.id}
+              />
             </section>
           ) : (
             <section

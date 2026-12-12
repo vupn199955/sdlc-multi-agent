@@ -14,8 +14,11 @@ def load_chat(conn, session) -> Chat:
         if row["proposal"] is not None:
             applied = row["applied_task"]
             state = "applied" if applied else "superseded" if row["superseded"] else "pending"
+            draft = dict(row["proposal"])
+            if draft["operation"] == "create" and draft.get("ticket_type") is None:
+                draft["ticket_type"] = "story"
             proposal = Proposal(
-                **row["proposal"], task_id=row["target_task_id"], state=state,
+                **draft, task_id=row["target_task_id"], state=state,
                 applied_task_id=applied["id"] if applied else None,
             )
         turns.append(Turn(
@@ -48,7 +51,11 @@ def record_reply(conn, session_id: int, turn_id: int, reply: AgentReply, task: T
     if draft is not None:
         target = task if draft.operation == "update" else None
         values.update(
-            proposal={**draft.model_dump(mode="json"), "status": draft.status if target else "analyzing"},
+            proposal={
+                **draft.model_dump(mode="json"),
+                "status": draft.status if target else "analyzing",
+                "ticket_type": draft.ticket_type or (target.ticket_type if target else "story"),
+            },
             target_task_id=target.id if target else None,
             target_revision=target.revision if target else None,
         )
@@ -128,9 +135,12 @@ def apply_proposal(project_id: int, session_id: int, turn_id: int) -> Task:
 
         values = {key: turn["proposal"][key] for key in ("title", "body_markdown", "status")}
         task_id = turn["target_task_id"]
+        ticket_type = turn["proposal"].get("ticket_type")
         if task_id is None:
-            row = repo.create_task(conn, project_id, **values)
+            row = repo.create_task(conn, project_id, ticket_type=ticket_type or "story", **values)
         else:
+            if ticket_type is not None:
+                values["ticket_type"] = ticket_type
             row = repo.update_task(conn, project_id, task_id, turn["target_revision"], **values)
         saved = task_detail(conn, row)
         repo.save_turn(conn, turn_id, applied_task=saved.model_dump(mode="json"))

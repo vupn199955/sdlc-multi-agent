@@ -18,6 +18,7 @@ from sqlalchemy import create_engine, delete, insert
 
 from main import app
 from projects import repository as projects
+from requirements import repository as tasks
 from requirements.schemas import AgentReply
 
 
@@ -28,7 +29,11 @@ class RequirementsOutputTests(unittest.TestCase):
             {"reply_markdown": "Draft", "proposal": None, "approved": True},
             {"reply_markdown": "Draft", "proposal": {
                 "operation": "update", "title": "Search", "body_markdown": "# Search",
-                "status": "queued",
+                "status": "queued", "ticket_type": None,
+            }},
+            {"reply_markdown": "Draft", "proposal": {
+                "operation": "create", "title": "Search", "body_markdown": "# Search",
+                "status": "analyzing", "ticket_type": "epic",
             }},
         ]:
             with self.subTest(output=output), self.assertRaises(ValueError):
@@ -121,11 +126,12 @@ class RequirementsWorkspaceTests(unittest.TestCase):
         ]
         return SimpleNamespace(id=turn_id, stream=lambda: (SimpleNamespace(payload=event) for event in events))
 
-    def send(self, *, name="Search", operation="create", task_id=None, status="analyzing", session=None):
+    def send(self, *, name="Search", operation="create", task_id=None, status="analyzing", ticket_type=None, session=None):
         self.next_reply = json.dumps({
             "reply_markdown": "Here is the draft.",
             "proposal": {
                 "operation": operation, "title": name, "body_markdown": f"## Goal\n\n- {name}", "status": status,
+                "ticket_type": ticket_type,
             },
         })
         result = self.client.post(
@@ -160,6 +166,46 @@ class RequirementsWorkspaceTests(unittest.TestCase):
                          (task["id"], "Filter past results", "todo", 2))
         self.assertEqual(self.apply(revised).json(), task)
         self.assertEqual(self.client.get(self.session).json()["turns"][-1]["proposal"]["state"], "applied")
+
+    def test_ticket_type_is_previewed_and_preserved_until_reclassified(self):
+        name = "Fix search results"
+        create = self.send(name=name, ticket_type="bug")
+        self.assertEqual(create["proposal"]["ticket_type"], "bug")
+        bug = self.apply(create).json()
+        self.assertEqual(bug["ticket_type"], "bug")
+
+        update = self.send(name=name, operation="update", task_id=bug["id"])
+        self.assertEqual(self.selected["ticket_type"], "bug")
+        self.assertEqual(update["proposal"]["ticket_type"], "bug")
+        self.assertEqual(self.apply(update).json()["ticket_type"], "bug")
+
+        reclassified = self.send(name=name, operation="update", task_id=bug["id"], ticket_type="task")
+        self.assertEqual(reclassified["proposal"]["ticket_type"], "task")
+        updated = self.apply(reclassified).json()
+        self.assertEqual((updated["id"], updated["status"], updated["ticket_type"]), (bug["id"], bug["status"], "task"))
+        self.assertEqual(self.client.get(self.tasks).json()[0]["ticket_type"], "task")
+
+    def test_legacy_drafts_and_applied_snapshots_without_ticket_type(self):
+        def remove_proposed_type(turn):
+            proposal = {key: turn["proposal"][key] for key in ("operation", "title", "body_markdown", "status")}
+            with self.engine.begin() as conn:
+                tasks.save_turn(conn, turn["id"], proposal=proposal)
+
+        create = self.send()
+        remove_proposed_type(create)
+        self.assertEqual(self.client.get(self.session).json()["turns"][-1]["proposal"]["ticket_type"], "story")
+        task = self.apply(create).json()
+        self.assertEqual(task["ticket_type"], "story")
+        old_snapshot = {key: value for key, value in task.items() if key != "ticket_type"}
+        with self.engine.begin() as conn:
+            tasks.save_turn(conn, create["id"], applied_task=old_snapshot)
+        self.assertEqual(self.apply(create).json(), task)
+
+        bug = self.apply(self.send(ticket_type="bug")).json()
+        update = self.send(name="Revise bug details", operation="update", task_id=bug["id"])
+        remove_proposed_type(update)
+        self.assertIsNone(self.client.get(self.session).json()["turns"][-1]["proposal"]["ticket_type"])
+        self.assertEqual(self.apply(update).json()["ticket_type"], "bug")
 
     def test_status_changes_make_older_drafts_stale(self):
         task = self.apply(self.send()).json()

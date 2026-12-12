@@ -16,7 +16,7 @@ sessions = table(
 )
 tasks = table(
     "requirements_tasks", column("id"), column("project_id"), column("title"), column("body_markdown"),
-    column("status"), column("revision"), column("created_at"), column("updated_at"),
+    column("status"), column("ticket_type"), column("revision"), column("created_at"), column("updated_at"),
     column("parent_task_id"), column("layer"), schema="public",
 )
 comments = table(
@@ -102,7 +102,9 @@ def find_proposal(conn, session_id: int, turn_id: int):
 
 
 def list_tasks(conn, project_id: int):
-    statement = select(tasks.c.id, tasks.c.title, tasks.c.status, tasks.c.parent_task_id, tasks.c.layer).where(
+    statement = select(
+        tasks.c.id, tasks.c.title, tasks.c.status, tasks.c.ticket_type, tasks.c.parent_task_id, tasks.c.layer,
+    ).where(
         tasks.c.project_id == project_id,
     ).order_by(tasks.c.id.desc())
     return conn.execute(statement).mappings()

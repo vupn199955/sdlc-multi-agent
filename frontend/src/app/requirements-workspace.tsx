@@ -18,7 +18,12 @@ import {
   type TaskStatus,
   updateRequirementsStatus,
 } from "@/services/api";
-import { TaskDetail, taskLayers, taskStatuses } from "./project-task-detail";
+import {
+  TaskDetail,
+  taskLayers,
+  taskStatuses,
+  ticketTypeLabels,
+} from "./project-task-detail";
 import { TaskMarkdown } from "./task-markdown";
 
 function LoadError({ message, retry }: { message: string; retry: () => void }) {
@@ -508,6 +513,7 @@ function ProposalCard({
       <p className="text-xs font-semibold">
         {proposal.operation === "create" ? "Proposed task" : "Proposed update"}{" "}
         · {taskStatuses[proposal.status]}
+        {proposal.ticket_type && ` · ${ticketTypeLabels[proposal.ticket_type]}`}
       </p>
       <h3 className="font-semibold wrap-anywhere">{proposal.title}</h3>
       <TaskMarkdown>{proposal.body_markdown}</TaskMarkdown>

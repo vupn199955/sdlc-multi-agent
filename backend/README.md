@@ -18,7 +18,7 @@ cd backend
 uv run alembic upgrade head
 ```
 
-The migrations create the shared ID sequence, projects, and storage for both agents.
+The migrations create the shared ID sequence, projects, and storage for the agent workspaces.
 PostgreSQL listens on `127.0.0.1:5432` by default. Set `POSTGRES_PORT` in
 the root `.env` to use a different host port.
 
@@ -99,7 +99,19 @@ New tasks start in **Analyzing**. Change the task’s status in its detail
 view or through a chat proposal. The detail view also copies the raw Markdown.
 Saved tasks are available to every Requirements Agent session in the project.
 
-To run the task persistence tests, set `REQUIREMENTS_TEST_DSN` to a SQLAlchemy
+### Use the Technical Lead Agent
+
+Apply `uv run alembic upgrade head` and use the same Codex login as the other
+agents. Open **Technical Lead Agent**, create a session, and load a saved
+story. The discussion uses the local checkout in a read-only sandbox. Once a
+discussion or review starts, use a new session to review a different story.
+
+Select **Run technical review** to preview a story comment and any proposed
+frontend or backend tickets. Select **Apply review** to save the comment and
+the tickets together. Open a child ticket in either task workspace, select
+**Copy implementation brief**, and paste it into a Coding Agent session.
+
+To run the task and review persistence tests, set `REQUIREMENTS_TEST_DSN` to a SQLAlchemy
 PostgreSQL URL for a disposable database migrated to head and run
 `uv run python -m unittest discover -s tests -v` from `backend/`.
 
@@ -111,6 +123,7 @@ PostgreSQL URL for a disposable database migrated to head and run
   Codex SDK, `publishing.py` coordinates delivery, and `task_git.py` runs Git and
   GitHub commands.
 - `requirements/` handles Requirements Agent sessions, Markdown proposals, and project tasks.
+- `technical_lead/` handles Technical Lead Agent sessions and review drafts.
 - `settings.py` loads environment configuration, `database.py` creates the
   shared SQLAlchemy engine, and `alembic/` contains the migrations.
 

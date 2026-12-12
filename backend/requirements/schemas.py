@@ -4,6 +4,8 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 Status = Literal["analyzing", "backlog", "todo", "in_progress", "done"]
+TaskLayer = Literal["frontend", "backend"]
+ReviewOutcome = Literal["blocked", "ready"]
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
 Markdown = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=24000)]
 
@@ -44,6 +46,15 @@ class TaskSummary(BaseModel):
     id: int
     title: str
     status: Status
+    parent_task_id: int | None = None
+    layer: TaskLayer | None = None
+
+
+class TaskComment(BaseModel):
+    id: int
+    outcome: ReviewOutcome
+    body_markdown: str
+    created_at: datetime
 
 
 class Task(TaskSummary):
@@ -51,6 +62,8 @@ class Task(TaskSummary):
     revision: int
     created_at: datetime
     updated_at: datetime
+    comments: list[TaskComment] = Field(default_factory=list)
+    children: list[TaskSummary] = Field(default_factory=list)
 
 
 class Proposal(ProposalDraft):

@@ -2,7 +2,7 @@ import logging
 from contextlib import contextmanager
 
 from fastapi import HTTPException
-from openai_codex import Codex, CodexConfig, CodexError, TurnHandle
+from openai_codex import ApprovalMode, Codex, CodexConfig, CodexError, Sandbox, Thread, TurnHandle
 from openai_codex.models import ItemCompletedNotification
 from openai_codex.types import TurnCompletedNotification, TurnStatus
 
@@ -32,6 +32,28 @@ def codex_client(cwd: str, *, overrides: tuple[str, ...] = ()):
     except (CodexError, OSError, RuntimeError) as error:
         logger.exception("Codex failed in checkout %s", cwd)
         raise HTTPException(502, "Could not complete the Codex request. Check the backend logs.") from error
+
+
+def read_only_client(cwd: str):
+    return codex_client(cwd, overrides=(
+        'web_search="disabled"',
+        "features.apps=false",
+        "mcp_servers={}",
+    ))
+
+
+def open_read_only_thread(codex: Codex, cwd: str, thread_id: str | None, instructions: str) -> Thread:
+    account = codex.account()
+    if account.requires_openai_auth and account.account is None:
+        raise HTTPException(503, "Sign in with `codex login` on the backend machine, then try again.")
+
+    options = dict(
+        cwd=cwd, sandbox=Sandbox.read_only, approval_mode=ApprovalMode.deny_all,
+        developer_instructions=instructions,
+    )
+    if thread_id is not None:
+        return codex.thread_resume(thread_id, include_turns=False, **options)
+    return codex.thread_start(ephemeral=False, **options)
 
 
 def completed_turn_text(turn: TurnHandle) -> tuple[bool, str | None]:

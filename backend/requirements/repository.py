@@ -16,7 +16,12 @@ sessions = table(
 )
 tasks = table(
     "requirements_tasks", column("id"), column("project_id"), column("title"), column("body_markdown"),
-    column("status"), column("revision"), column("created_at"), column("updated_at"), schema="public",
+    column("status"), column("revision"), column("created_at"), column("updated_at"),
+    column("parent_task_id"), column("layer"), schema="public",
+)
+comments = table(
+    "technical_lead_comments", column("id"), column("project_id"), column("story_id"),
+    column("outcome"), column("body_markdown"), column("created_at"), schema="public",
 )
 turns = table(
     "requirements_turns", column("id"), column("session_id"), column("message"), column("reply_markdown"),
@@ -34,32 +39,6 @@ def connection():
     except (RuntimeError, SQLAlchemyError) as error:
         logger.exception("Could not access the Requirements Agent database")
         raise HTTPException(500, "Could not access the Requirements Agent database.") from error
-
-
-@contextmanager
-def session_operation(session_id: int):
-    # The ID comes from app_id_seq, which is also used by projects and Coding Agent sessions.
-    # Keep the advisory lock across commits without holding an open transaction during the SDK turn.
-    try:
-        with database.project_engine().connect() as conn:
-            locked = conn.scalar(select(func.pg_try_advisory_lock(session_id)))
-            try:
-                conn.commit()
-                if not locked:
-                    raise HTTPException(409, "Codex is already working in this session.")
-                yield conn
-            finally:
-                if locked:
-                    try:
-                        conn.rollback()
-                        conn.execute(select(func.pg_advisory_unlock(session_id)))
-                        conn.commit()
-                    except SQLAlchemyError:
-                        conn.invalidate()
-                        raise
-    except (RuntimeError, SQLAlchemyError) as error:
-        logger.exception("Could not save the Requirements Agent turn")
-        raise HTTPException(500, "Could not save the Requirements Agent turn.") from error
 
 
 def find_session(conn, project_id: int, session_id: int, *, lock: bool = False):
@@ -123,18 +102,32 @@ def find_proposal(conn, session_id: int, turn_id: int):
 
 
 def list_tasks(conn, project_id: int):
-    statement = select(tasks.c.id, tasks.c.title, tasks.c.status).where(
+    statement = select(tasks.c.id, tasks.c.title, tasks.c.status, tasks.c.parent_task_id, tasks.c.layer).where(
         tasks.c.project_id == project_id,
     ).order_by(tasks.c.id.desc())
     return conn.execute(statement).mappings()
 
 
-def find_task(conn, project_id: int, task_id: int):
+def find_task(conn, project_id: int, task_id: int, *, lock: bool = False):
     statement = select(tasks).where(tasks.c.project_id == project_id, tasks.c.id == task_id)
-    row = conn.execute(statement).mappings().one_or_none()
+    row = conn.execute(statement.with_for_update() if lock else statement).mappings().one_or_none()
     if row is None:
         raise HTTPException(404, "Task not found for this project.")
     return row
+
+
+def list_children(conn, project_id: int, story_id: int):
+    statement = select(tasks).where(tasks.c.project_id == project_id, tasks.c.parent_task_id == story_id)
+    return conn.execute(statement.order_by(tasks.c.id)).mappings()
+
+
+def list_comments(conn, project_id: int, story_id: int):
+    statement = select(comments).where(comments.c.project_id == project_id, comments.c.story_id == story_id)
+    return conn.execute(statement.order_by(comments.c.created_at, comments.c.id)).mappings()
+
+
+def create_comment(conn, **values):
+    return conn.execute(insert(comments).values(**values).returning(*comments.c)).mappings().one()
 
 
 def create_task(conn, project_id: int, **values):

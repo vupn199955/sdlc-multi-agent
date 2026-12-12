@@ -4,8 +4,16 @@ import { type SubmitEvent, useEffect, useState } from "react";
 import { createProject, listProjects, type Project } from "@/services/api";
 import { ProjectWorkspace } from "./project-workspace";
 import { RequirementsWorkspace } from "./requirements-workspace";
+import { TechnicalLeadWorkspace } from "./technical-lead-workspace";
 
-type WorkspaceView = "project" | "requirements" | "coding";
+const workspaceNames = {
+  project: "Project workspace",
+  requirements: "Requirements Agent",
+  technicalLead: "Technical Lead Agent",
+  coding: "Coding Agent",
+};
+
+type WorkspaceView = keyof typeof workspaceNames;
 
 function OnboardProject({
   onProject,
@@ -134,11 +142,7 @@ export default function Home() {
             SDLC Workspace
           </p>
           <h1 className="mt-1 text-3xl font-semibold tracking-tight sm:text-4xl">
-            {view === "requirements"
-              ? "Requirements Agent"
-              : view === "coding"
-                ? "Coding Agent"
-                : "Project workspace"}
+            {workspaceNames[view]}
           </h1>
         </header>
 
@@ -217,6 +221,13 @@ export default function Home() {
               running={running}
               onRunningChange={setRunning}
             />
+          ) : selectedProject && view === "technicalLead" ? (
+            <TechnicalLeadWorkspace
+              key={selectedProject.id}
+              projectId={selectedProject.id}
+              running={running}
+              onRunningChange={setRunning}
+            />
           ) : selectedProject && view === "coding" ? (
             <ProjectWorkspace
               key={selectedProject.id}
@@ -246,6 +257,19 @@ export default function Home() {
                   </span>
                   <span className="text-sm text-stone-600 dark:text-stone-400">
                     Draft, review, and track project tasks.
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="agent-entry"
+                  onClick={() => setView("technicalLead")}
+                >
+                  <span className="text-base font-semibold">
+                    Technical Lead Agent
+                  </span>
+                  <span className="text-sm text-stone-600 dark:text-stone-400">
+                    Review stories for blockers and draft implementation
+                    tickets.
                   </span>
                 </button>
                 <button

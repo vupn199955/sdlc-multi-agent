@@ -1,9 +1,10 @@
 from fastapi import HTTPException
 
+from database import session_operation
 from projects.service import find_project, local_checkout
 
 from . import codex_client, repository as repo
-from .schemas import AgentReply, Chat, MessageInput, Proposal, Session, StatusInput, Task, TaskSummary, Turn
+from .schemas import AgentReply, Chat, MessageInput, Proposal, Session, StatusInput, Task, TaskComment, TaskSummary, Turn
 
 
 def load_chat(conn, session) -> Chat:
@@ -60,7 +61,7 @@ def send_message(project_id: int, session_id: int, payload: MessageInput) -> Cha
     with repo.connection() as conn:
         repo.find_session(conn, project_id, session_id)
 
-    with repo.session_operation(session_id) as conn:
+    with session_operation(session_id) as conn:
         session = repo.find_session(conn, project_id, session_id)
         cwd = local_checkout(find_project(conn, project_id)["clone_path"])
         task = None
@@ -99,13 +100,21 @@ def list_tasks(project_id: int) -> list[TaskSummary]:
 
 def get_task(project_id: int, task_id: int) -> Task:
     with repo.connection() as conn:
-        return Task.model_validate(repo.find_task(conn, project_id, task_id))
+        return task_detail(conn, repo.find_task(conn, project_id, task_id))
+
+
+def task_detail(conn, row) -> Task:
+    task = Task.model_validate(row)
+    if task.parent_task_id is None:
+        task.children = [TaskSummary.model_validate(child) for child in repo.list_children(conn, row["project_id"], task.id)]
+        task.comments = [TaskComment.model_validate(comment) for comment in repo.list_comments(conn, row["project_id"], task.id)]
+    return task
 
 
 def set_status(project_id: int, task_id: int, payload: StatusInput) -> Task:
     with repo.connection() as conn:
         row = repo.update_task(conn, project_id, task_id, payload.expected_revision, status=payload.status)
-        return Task.model_validate(row)
+        return task_detail(conn, row)
 
 
 def apply_proposal(project_id: int, session_id: int, turn_id: int) -> Task:
@@ -123,6 +132,6 @@ def apply_proposal(project_id: int, session_id: int, turn_id: int) -> Task:
             row = repo.create_task(conn, project_id, **values)
         else:
             row = repo.update_task(conn, project_id, task_id, turn["target_revision"], **values)
-        saved = Task.model_validate(row)
+        saved = task_detail(conn, row)
         repo.save_turn(conn, turn_id, applied_task=saved.model_dump(mode="json"))
         return saved

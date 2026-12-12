@@ -184,10 +184,22 @@ export type TaskStatus =
   | "in_progress"
   | "done";
 
+export type TaskLayer = "frontend" | "backend";
+export type ReviewOutcome = "blocked" | "ready";
+
 export type RequirementsTaskSummary = {
   id: number;
   title: string;
   status: TaskStatus;
+  parent_task_id: number | null;
+  layer: TaskLayer | null;
+};
+
+export type TaskComment = {
+  id: number;
+  outcome: ReviewOutcome;
+  body_markdown: string;
+  created_at: string;
 };
 
 export type RequirementsTask = RequirementsTaskSummary & {
@@ -195,6 +207,8 @@ export type RequirementsTask = RequirementsTaskSummary & {
   revision: number;
   created_at: string;
   updated_at: string;
+  comments: TaskComment[];
+  children: RequirementsTaskSummary[];
 };
 
 export type RequirementsProposal = {
@@ -310,5 +324,115 @@ export function updateRequirementsStatus(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status, expected_revision: task.revision }),
     },
+  );
+}
+
+export type TechnicalLeadSession = {
+  id: number;
+  story_id: number | null;
+  created_at: string;
+};
+
+export type AppliedReview = {
+  comment: TaskComment;
+  tickets: RequirementsTaskSummary[];
+  existing_tickets: RequirementsTaskSummary[];
+};
+
+export type TechnicalReview = {
+  outcome: ReviewOutcome;
+  comment_markdown: string;
+  tickets: { layer: TaskLayer; title: string; body_markdown: string }[];
+  state: "pending" | "superseded" | "applied";
+  applied: AppliedReview | null;
+};
+
+export type TechnicalLeadChat = {
+  session: TechnicalLeadSession;
+  story: RequirementsTask | null;
+  turns: {
+    id: number;
+    message: string;
+    reply_markdown: string | null;
+    error: string | null;
+    review: TechnicalReview | null;
+  }[];
+};
+
+function technicalLeadPath(projectId: number) {
+  return `/projects/${projectId}/technical-lead-sessions`;
+}
+
+export function listTechnicalLeadSessions(
+  projectId: number,
+  signal: AbortSignal,
+) {
+  return request<TechnicalLeadSession[]>(technicalLeadPath(projectId), {
+    signal,
+  });
+}
+
+export function createTechnicalLeadSession(projectId: number) {
+  return request<TechnicalLeadSession>(technicalLeadPath(projectId), {
+    method: "POST",
+  });
+}
+
+export function getTechnicalLeadChat(
+  projectId: number,
+  sessionId: number,
+  signal?: AbortSignal,
+) {
+  return request<TechnicalLeadChat>(
+    `${technicalLeadPath(projectId)}/${sessionId}`,
+    { signal },
+  );
+}
+
+export function selectTechnicalLeadStory(
+  projectId: number,
+  sessionId: number,
+  storyId: number,
+) {
+  return request<TechnicalLeadChat>(
+    `${technicalLeadPath(projectId)}/${sessionId}/story`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ story_id: storyId }),
+    },
+  );
+}
+
+export function sendTechnicalLeadMessage(
+  projectId: number,
+  sessionId: number,
+  message: string,
+) {
+  return request<TechnicalLeadChat>(
+    `${technicalLeadPath(projectId)}/${sessionId}/messages`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message }),
+    },
+  );
+}
+
+export function runTechnicalReview(projectId: number, sessionId: number) {
+  return request<TechnicalLeadChat>(
+    `${technicalLeadPath(projectId)}/${sessionId}/reviews`,
+    { method: "POST" },
+  );
+}
+
+export function applyTechnicalReview(
+  projectId: number,
+  sessionId: number,
+  turnId: number,
+) {
+  return request<AppliedReview>(
+    `${technicalLeadPath(projectId)}/${sessionId}/reviews/${turnId}/apply`,
+    { method: "POST" },
   );
 }

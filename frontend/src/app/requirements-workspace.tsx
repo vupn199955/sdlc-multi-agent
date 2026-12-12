@@ -18,15 +18,8 @@ import {
   type TaskStatus,
   updateRequirementsStatus,
 } from "@/services/api";
+import { TaskDetail, taskLayers, taskStatuses } from "./project-task-detail";
 import { TaskMarkdown } from "./task-markdown";
-
-const taskStatuses: Record<TaskStatus, string> = {
-  analyzing: "Analyzing",
-  backlog: "Backlog",
-  todo: "To do",
-  in_progress: "In progress",
-  done: "Done",
-};
 
 function LoadError({ message, retry }: { message: string; retry: () => void }) {
   return (
@@ -470,6 +463,7 @@ export function RequirementsWorkspace({
                 >
                   <span>{item.title}</span>
                   <span className="text-xs font-normal">
+                    {item.layer && `${taskLayers[item.layer]} · `}
                     {taskStatuses[item.status]}
                   </span>
                 </button>
@@ -487,6 +481,7 @@ export function RequirementsWorkspace({
               key={selectedTask.id}
               task={selectedTask}
               disabled={running}
+              onOpenTask={selectTask}
               onStatusChange={changeStatus}
             />
           )}
@@ -539,65 +534,6 @@ function ProposalCard({
           View saved task
         </button>
       )}
-    </section>
-  );
-}
-
-function TaskDetail({
-  task,
-  disabled,
-  onStatusChange,
-}: {
-  task: RequirementsTask;
-  disabled: boolean;
-  onStatusChange: (status: TaskStatus) => void;
-}) {
-  const [copyFeedback, setCopyFeedback] = useState("");
-
-  async function copyMarkdown() {
-    try {
-      await navigator.clipboard.writeText(task.body_markdown);
-      setCopyFeedback("Markdown copied");
-    } catch {
-      setCopyFeedback("Could not copy Markdown");
-    }
-  }
-
-  return (
-    <section className="mt-4 grid gap-3 border-t border-stone-200 pt-4 dark:border-stone-800">
-      <h3 className="font-semibold wrap-anywhere">{task.title}</h3>
-      <div className="grid gap-1">
-        <label
-          htmlFor="requirements-task-status"
-          className="text-sm font-semibold"
-        >
-          Status
-        </label>
-        <select
-          id="requirements-task-status"
-          className="agent-field"
-          value={task.status}
-          disabled={disabled}
-          onChange={(event) => onStatusChange(event.target.value as TaskStatus)}
-        >
-          {Object.entries(taskStatuses).map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </select>
-      </div>
-      <TaskMarkdown>{task.body_markdown}</TaskMarkdown>
-      <button
-        type="button"
-        className="agent-secondary w-fit"
-        onClick={copyMarkdown}
-      >
-        Copy Markdown
-      </button>
-      <p role="status" className="text-xs">
-        {copyFeedback}
-      </p>
     </section>
   );
 }

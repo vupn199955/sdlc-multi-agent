@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Coding Agent | SDLC Workspace",
+  title: "SDLC Workspace",
   description: "Work with Codex in your local projects.",
 };
 

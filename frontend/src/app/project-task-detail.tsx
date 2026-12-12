@@ -69,7 +69,7 @@ export function TaskDetail({
       <div className="space-y-1">
         <h3 className="font-semibold wrap-anywhere">{task.title}</h3>
         <p className="text-xs text-stone-600 dark:text-stone-400">
-          #{task.id}
+          #{task.id} · {ticketTypeLabels[task.ticket_type]}
           {task.layer && ` · ${taskLayers[task.layer]}`}
           {!onStatusChange && ` · ${taskStatuses[task.status]}`}
         </p>
@@ -139,16 +139,22 @@ export function TaskDetail({
           </ul>
         </div>
       )}
-      {task.comments.length > 0 && (
+      {(task.ticket_type === "story" || task.comments.length > 0) && (
         <div className="grid gap-2 border-t border-stone-200 pt-3 dark:border-stone-800">
           <h4 className="text-sm font-semibold">Technical Lead comments</h4>
+          {task.comments.length === 0 && (
+            <p className="text-sm">No review comments yet</p>
+          )}
           {task.comments.map((comment) => (
             <article
               key={comment.id}
               className="grid gap-2 rounded-lg bg-stone-50 p-3 dark:bg-stone-900"
             >
               <p className="text-xs font-semibold">
-                {reviewOutcomes[comment.outcome]}
+                {reviewOutcomes[comment.outcome]} ·{" "}
+                <time dateTime={comment.created_at}>
+                  {new Date(comment.created_at).toLocaleString()}
+                </time>
               </p>
               <TaskMarkdown>{comment.body_markdown}</TaskMarkdown>
             </article>

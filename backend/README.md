@@ -18,7 +18,7 @@ cd backend
 uv run alembic upgrade head
 ```
 
-The migrations create `public.app_id_seq` and the `public.projects` table.
+The migrations create `public.app_id_seq`, `public.projects`, and `public.coding_sessions`.
 PostgreSQL listens on `127.0.0.1:5432` by default. Set `POSTGRES_PORT` in
 the root `.env` to use a different host port.
 
@@ -55,17 +55,23 @@ Paste the repository's SSH clone URL and submit the form. The backend waits
 up to two minutes for Git and records the project after the clone succeeds.
 The onboarding endpoint is intended for local use.
 
-### Deploy to FastAPI Cloud
+### Use the coding agent
 
-Sign up and log in at https://fastapicloud.com, then deploy with:
+Run `codex login` as the same local user that runs FastAPI. The Python SDK
+installs its own matching runtime and uses that user's Codex credentials.
 
-```bash
-uv run fastapi deploy
-```
+On the Coding Agent page, choose an onboarded project, select **New session**,
+and send a coding request. Codex runs in that project's clone with workspace
+write access. Keep the API bound to `127.0.0.1` for this local workflow.
+
+PostgreSQL remembers which sessions belong to each project. Codex stores the
+conversation under the backend user's Codex home. Select an existing session
+to reopen the conversation and continue from its previous turns.
 
 ## Project Structure
 
 - `main.py` - Your FastAPI application
+- `coding_agent.py` - Project-scoped sessions and the Codex Python SDK integration
 - `pyproject.toml` - Project dependencies
 
 ## Learn More

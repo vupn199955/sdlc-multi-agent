@@ -13,8 +13,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Onboard a project",
-  description: "Clone and register a GitHub repository.",
+  title: "Coding Agent | SDLC Workspace",
+  description: "Work with Codex in your local projects.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

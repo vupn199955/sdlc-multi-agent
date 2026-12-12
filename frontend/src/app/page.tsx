@@ -1,25 +1,28 @@
 "use client";
 
-import { type SubmitEvent, useState } from "react";
-import { createProject } from "@/services/api";
+import { type SubmitEvent, useEffect, useState } from "react";
+import { createProject, listProjects, type Project } from "@/services/api";
+import { ProjectWorkspace } from "./project-workspace";
 
-type Feedback = {
-  kind: "success" | "error";
-  message: string;
-};
-
-export default function Home() {
+function OnboardProject({
+  onProject,
+}: {
+  onProject: (project: Project) => void;
+}) {
   const [sshUrl, setSshUrl] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [feedback, setFeedback] = useState<Feedback>();
+  const [submitting, setSubmitting] = useState(false);
+  const [feedback, setFeedback] = useState<{
+    kind: "success" | "error";
+    message: string;
+  }>();
 
-  async function onboardProject(event: SubmitEvent<HTMLFormElement>) {
+  async function onboard(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    setIsSubmitting(true);
+    setSubmitting(true);
     setFeedback(undefined);
-
     try {
       const project = await createProject(sshUrl);
+      onProject(project);
       setSshUrl("");
       setFeedback({
         kind: "success",
@@ -31,69 +34,179 @@ export default function Home() {
         message:
           error instanceof Error
             ? error.message
-            : "Could not reach the onboarding service. Try again.",
+            : "Could not onboard the project.",
       });
     } finally {
-      setIsSubmitting(false);
+      setSubmitting(false);
     }
   }
 
   return (
-    <main className="min-h-dvh bg-stone-100 px-5 py-16 font-sans text-stone-950 sm:py-28 dark:bg-stone-950 dark:text-stone-50">
-      <div className="mx-auto max-w-xl">
-        <h1 className="text-4xl font-semibold tracking-tight sm:text-5xl">
-          Onboard a project
-        </h1>
-        <p className="mt-4 text-base text-stone-600 dark:text-stone-300">
-          Clone a GitHub repository to this machine and register it as a
-          project.
-        </p>
-
-        <form
-          onSubmit={onboardProject}
-          aria-busy={isSubmitting}
-          className="mt-8 rounded-2xl border border-stone-200 bg-white p-6 shadow-sm sm:p-8 dark:border-stone-700 dark:bg-stone-900"
-        >
-          <label htmlFor="ssh-url" className="block text-sm font-medium">
-            GitHub SSH URL
-          </label>
-          <input
-            id="ssh-url"
-            name="ssh_url"
-            type="text"
-            value={sshUrl}
-            onChange={(event) => {
-              setSshUrl(event.target.value);
-              setFeedback(undefined);
-            }}
-            placeholder="git@github.com:owner/repo.git"
-            autoCapitalize="none"
-            autoComplete="off"
-            spellCheck={false}
-            required
-            readOnly={isSubmitting}
-            className="mt-2 w-full rounded-lg border border-stone-300 bg-stone-50 px-3 py-3 font-mono text-sm placeholder:text-stone-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 dark:border-stone-600 dark:bg-stone-950 dark:placeholder:text-stone-400 dark:focus-visible:outline-emerald-400"
-          />
-          <button
-            type="submit"
-            disabled={isSubmitting}
-            className="mt-5 rounded-lg bg-emerald-800 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 disabled:cursor-wait disabled:opacity-60 dark:bg-emerald-400 dark:text-emerald-950 dark:hover:bg-emerald-300"
-          >
-            {isSubmitting ? "Cloning repository…" : "Onboard project"}
-          </button>
-        </form>
-
-        <div role="status" className="mt-4">
+    <details className="rounded-xl border border-stone-200 px-3 py-2 dark:border-stone-700">
+      <summary className="cursor-pointer text-sm font-medium">
+        Onboard a project
+      </summary>
+      <form
+        onSubmit={onboard}
+        aria-busy={submitting}
+        className="mt-3 grid gap-2"
+      >
+        <label htmlFor="ssh-url" className="text-xs font-medium">
+          GitHub SSH URL
+        </label>
+        <input
+          id="ssh-url"
+          type="text"
+          value={sshUrl}
+          onChange={(event) => {
+            setSshUrl(event.target.value);
+            setFeedback(undefined);
+          }}
+          placeholder="git@github.com:owner/repo.git"
+          autoCapitalize="none"
+          autoComplete="off"
+          spellCheck={false}
+          required
+          readOnly={submitting}
+          className="agent-field font-mono"
+        />
+        <button type="submit" disabled={submitting} className="agent-secondary">
+          {submitting ? "Cloning…" : "Clone repository"}
+        </button>
+        <div role="status" className="text-xs wrap-anywhere">
           {feedback && (
             <p
               className={
                 feedback.kind === "error"
-                  ? "break-words rounded-lg bg-red-50 px-4 py-3 text-sm text-red-800 dark:bg-red-950 dark:text-red-200"
-                  : "break-words rounded-lg bg-emerald-50 px-4 py-3 text-sm text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200"
+                  ? "agent-error"
+                  : "text-emerald-800 dark:text-emerald-300"
               }
             >
               {feedback.message}
             </p>
+          )}
+        </div>
+      </form>
+    </details>
+  );
+}
+
+export default function Home() {
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [projectId, setProjectId] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [running, setRunning] = useState(false);
+  const selectedProject = projects.find(
+    (project) => String(project.id) === projectId,
+  );
+
+  useEffect(() => {
+    if (!loading) return;
+    const controller = new AbortController();
+    listProjects(controller.signal)
+      .then((saved) => {
+        if (!controller.signal.aborted) {
+          setProjects((current) => {
+            const ids = new Set(saved.map(({ id }) => id));
+            return [...saved, ...current.filter(({ id }) => !ids.has(id))];
+          });
+        }
+      })
+      .catch((error: Error) => {
+        if (!controller.signal.aborted) setLoadError(error.message);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [loading]);
+
+  return (
+    <main className="min-h-dvh bg-stone-100 px-4 py-8 font-sans text-stone-950 sm:px-8 sm:py-12 dark:bg-stone-950 dark:text-stone-50">
+      <div className="mx-auto max-w-7xl">
+        <header className="mb-7">
+          <p className="text-sm font-semibold text-emerald-800 dark:text-emerald-400">
+            SDLC Workspace
+          </p>
+          <h1 className="mt-1 text-3xl font-semibold tracking-tight sm:text-4xl">
+            Coding Agent
+          </h1>
+        </header>
+
+        <div className="agent-panel grid overflow-hidden md:grid-cols-[17rem_minmax(0,1fr)] md:grid-rows-[auto_1fr]">
+          <aside className="border-b border-stone-200 bg-stone-50 p-4 md:col-start-1 md:row-start-1 md:border-r md:border-b-0 dark:border-stone-800 dark:bg-stone-900/60">
+            <label
+              htmlFor="project"
+              className="mb-2 block text-sm font-semibold"
+            >
+              Project
+            </label>
+            <select
+              id="project"
+              className="agent-field mb-3"
+              value={projectId}
+              disabled={loading || running || projects.length === 0}
+              onChange={(event) => setProjectId(event.target.value)}
+            >
+              <option value="" disabled>
+                {loading
+                  ? "Loading projects…"
+                  : projects.length
+                    ? "Select a project"
+                    : "No projects available"}
+              </option>
+              {projects.map((project) => (
+                <option key={project.id} value={project.id}>
+                  {project.owner}/{project.name}
+                </option>
+              ))}
+            </select>
+            {loadError && (
+              <div className="mb-3 space-y-2">
+                <p className="agent-error" role="alert">
+                  {loadError}
+                </p>
+                <button
+                  type="button"
+                  className="agent-secondary"
+                  onClick={() => {
+                    setLoading(true);
+                    setLoadError("");
+                  }}
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+            <OnboardProject
+              onProject={(project) =>
+                setProjects((current) =>
+                  current.some(({ id }) => id === project.id)
+                    ? current
+                    : [...current, project],
+                )
+              }
+            />
+          </aside>
+          {selectedProject ? (
+            <ProjectWorkspace
+              key={selectedProject.id}
+              project={selectedProject}
+              running={running}
+              onRunningChange={setRunning}
+            />
+          ) : (
+            <section
+              className="agent-empty min-h-100 md:col-start-2 md:row-span-2 md:row-start-1"
+              aria-label="Coding agent chat"
+            >
+              <h2>Select a project to start</h2>
+              <p>
+                Choose an onboarded repository to create a Codex session in its
+                local checkout.
+              </p>
+            </section>
           )}
         </div>
       </div>

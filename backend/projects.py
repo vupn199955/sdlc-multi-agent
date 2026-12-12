@@ -61,6 +61,17 @@ def project_engine():
     )
 
 
+@router.get("/projects")
+def list_projects() -> list[ProjectResponse]:
+    try:
+        with project_engine().connect() as connection:
+            rows = connection.execute(select(projects).order_by(projects.c.owner, projects.c.name))
+            return [ProjectResponse.model_validate(row) for row in rows.mappings()]
+    except (RuntimeError, SQLAlchemyError, ValueError) as error:
+        logger.exception("Could not list projects")
+        raise HTTPException(500, "Could not load projects. Check the backend logs.") from error
+
+
 def clone_repository(ssh_url: str, destination: Path) -> None:
     environment = {
         **os.environ,

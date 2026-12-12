@@ -1,4 +1,4 @@
-type Project = {
+export type Project = {
   id: number;
   owner: string;
   name: string;
@@ -6,7 +6,24 @@ type Project = {
   created_at: string;
 };
 
-function projectsEndpoint(): URL {
+export type CodingSession = {
+  id: number;
+  title: string;
+  created_at: string;
+};
+
+export type ChatMessage = {
+  id: string;
+  role: "user" | "assistant" | "status";
+  text: string;
+};
+
+export type CodingChat = {
+  session: CodingSession;
+  messages: ChatMessage[];
+};
+
+function apiEndpoint(path: string): URL {
   const base = process.env.NEXT_PUBLIC_API_BASE_URL?.trim();
   if (!base) {
     throw new Error("Set NEXT_PUBLIC_API_BASE_URL to the FastAPI base URL.");
@@ -31,12 +48,12 @@ function projectsEndpoint(): URL {
     throw new Error(invalidBase);
   }
 
-  url.pathname = `${url.pathname.replace(/\/+$/, "")}/projects`;
+  url.pathname = `${url.pathname.replace(/\/+$/, "")}${path}`;
   return url;
 }
 
 export async function createProject(sshUrl: string): Promise<Project> {
-  const endpoint = projectsEndpoint();
+  const endpoint = apiEndpoint("/projects");
   const timeout = AbortSignal.timeout(135_000);
   const timeoutMessage = "The onboarding request timed out. Try again.";
   const response = await fetch(endpoint, {
@@ -74,4 +91,67 @@ export async function createProject(sshUrl: string): Promise<Project> {
   }
 
   return result;
+}
+
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const endpoint = apiEndpoint(path);
+  const response = await fetch(endpoint, {
+    cache: "no-store",
+    ...options,
+  }).catch((error: unknown) => {
+    if (options.signal?.aborted) throw error;
+    throw new Error(
+      "Could not reach FastAPI. Check that the backend is running.",
+    );
+  });
+  const result = await response.json().catch(() => null);
+  if (!response.ok || result === null) {
+    throw new Error(
+      typeof result?.detail === "string"
+        ? result.detail
+        : response.status === 422
+          ? "Enter a message between 1 and 12,000 characters."
+          : "The backend could not complete this request. Try again.",
+    );
+  }
+  return result;
+}
+
+function sessionsPath(projectId: number): string {
+  return `/projects/${projectId}/coding-sessions`;
+}
+
+export function listProjects(signal: AbortSignal): Promise<Project[]> {
+  return request("/projects", { signal });
+}
+
+export function listCodingSessions(
+  projectId: number,
+  signal: AbortSignal,
+): Promise<CodingSession[]> {
+  return request(sessionsPath(projectId), { signal });
+}
+
+export function createCodingSession(projectId: number): Promise<CodingSession> {
+  return request(sessionsPath(projectId), { method: "POST" });
+}
+
+export function getCodingSession(
+  projectId: number,
+  sessionId: number,
+  signal: AbortSignal,
+): Promise<CodingChat> {
+  return request(`${sessionsPath(projectId)}/${sessionId}`, { signal });
+}
+
+export function sendCodingMessage(
+  projectId: number,
+  sessionId: number,
+  message: string,
+): Promise<CodingChat> {
+  return request(`${sessionsPath(projectId)}/${sessionId}/messages`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ message }),
+  });
 }

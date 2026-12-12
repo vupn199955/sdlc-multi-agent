@@ -5,7 +5,6 @@ import type { RequirementsProposal } from "@/features/requirements/api";
 import { RunProgress } from "@/features/runs/chat-run";
 import {
   TaskDetail,
-  taskLayers,
   taskStatuses,
   ticketTypeLabels,
 } from "@/features/tickets/project-task-detail";
@@ -29,7 +28,7 @@ export function RequirementsWorkspace({
     sessionId,
     sessionError,
     chatError,
-    tasks,
+    stories,
     taskId,
     tasksError,
     taskError,
@@ -110,25 +109,25 @@ export function RequirementsWorkspace({
           </p>
         )}
         <WorkflowBoard
-          contextLabel="Tasks"
+          contextLabel="User stories"
           context={
             <>
               <div className="workflow-card">
                 {tasksError && (
                   <LoadError message={tasksError} retry={reloadTasks} />
                 )}
-                {!tasks && !tasksError && (
+                {!stories && !tasksError && (
                   <p role="status" className="mt-3 text-sm">
-                    Loading tasks…
+                    Loading user stories…
                   </p>
                 )}
-                {tasks?.length === 0 && (
+                {stories?.length === 0 && (
                   <p className="mt-3 text-sm text-stone-600 dark:text-stone-400">
-                    Applied proposals appear here.
+                    Saved user stories appear here.
                   </p>
                 )}
                 <ul className="grid max-h-56 gap-1 overflow-y-auto">
-                  {tasks?.map((item) => (
+                  {stories?.map((item) => (
                     <li key={item.id} className="min-w-0">
                       <button
                         type="button"
@@ -139,7 +138,6 @@ export function RequirementsWorkspace({
                       >
                         <span>{item.title}</span>
                         <span className="text-xs font-normal">
-                          {item.layer && `${taskLayers[item.layer]} · `}
                           {taskStatuses[item.status]}
                         </span>
                       </button>
@@ -166,7 +164,6 @@ export function RequirementsWorkspace({
                       key={selectedTask.id}
                       task={selectedTask}
                       disabled={running}
-                      onOpenTask={selectTask}
                       onStatusChange={changeStatus}
                     />
                   </div>
@@ -188,7 +185,13 @@ export function RequirementsWorkspace({
                     proposal={turn.proposal}
                     disabled={running}
                     onApply={() => apply(turn.id)}
-                    onOpen={selectTask}
+                    onOpen={
+                      stories?.some(
+                        ({ id }) => id === turn.proposal.applied_task_id,
+                      )
+                        ? selectTask
+                        : undefined
+                    }
                   />
                 </div>
               ))
@@ -218,10 +221,7 @@ export function RequirementsWorkspace({
             {sessionId === undefined && sessions && (
               <div className="agent-empty flex-1">
                 <h3>Start a session</h3>
-                <p>
-                  Draft a task or choose one from the project’s task list to
-                  review.
-                </p>
+                <p>Draft a task or choose a user story to review.</p>
               </div>
             )}
             {currentChat?.turns.map((turn) => (
@@ -332,7 +332,7 @@ function ProposalCard({
   proposal: RequirementsProposal;
   disabled: boolean;
   onApply: () => void;
-  onOpen: (taskId: number) => void;
+  onOpen?: (taskId: number) => void;
 }) {
   const savedId = proposal.applied_task_id;
   return (
@@ -365,7 +365,7 @@ function ProposalCard({
           Apply
         </button>
       )}
-      {savedId !== null && (
+      {savedId !== null && onOpen && (
         <LaneLink
           lane="context"
           targetId="requirements-detail"

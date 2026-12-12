@@ -42,7 +42,7 @@ export function TaskDetail({
 }: {
   task: RequirementsTask;
   disabled: boolean;
-  onOpenTask: (taskId: number) => void;
+  onOpenTask?: (taskId: number) => void;
   onStatusChange?: (status: TaskStatus) => void;
 }) {
   const [copyFeedback, setCopyFeedback] = useState("");
@@ -74,7 +74,7 @@ export function TaskDetail({
           {!onStatusChange && ` · ${taskStatuses[task.status]}`}
         </p>
       </div>
-      {parentId !== null && (
+      {parentId !== null && onOpenTask && (
         <button
           type="button"
           className="agent-secondary w-fit"
@@ -119,7 +119,7 @@ export function TaskDetail({
           {copyFeedback}
         </p>
       </div>
-      {task.children.length > 0 && (
+      {task.children.length > 0 && onOpenTask && (
         <div className="grid gap-1 border-t border-stone-200 pt-3 dark:border-stone-800">
           <h4 className="text-sm font-semibold">Implementation tickets</h4>
           <ul>

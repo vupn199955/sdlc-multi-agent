@@ -19,6 +19,10 @@ import {
 import { useSessionChat } from "@/shared/hooks/use-session-chat";
 import { rememberSession } from "@/workspace/workspace-navigation";
 
+function isUserStory(ticket: RequirementsTaskSummary) {
+  return ticket.ticket_type === "story" && ticket.parent_task_id === null;
+}
+
 export function useRequirementsWorkspace(
   projectId: number,
   initialSessionId?: number,
@@ -30,7 +34,7 @@ export function useRequirementsWorkspace(
   );
   const [sessionError, setSessionError] = useState("");
   const [sessionsVersion, setSessionsVersion] = useState(0);
-  const [tasks, setTasks] = useState<RequirementsTaskSummary[]>();
+  const [stories, setStories] = useState<RequirementsTaskSummary[]>();
   const [taskId, setTaskId] = useState<number | undefined>(initialTaskId);
   const [task, setTask] = useState<RequirementsTask>();
   const [tasksError, setTasksError] = useState("");
@@ -94,7 +98,7 @@ export function useRequirementsWorkspace(
     const controller = new AbortController();
     listRequirementsTasks(projectId, controller.signal)
       .then((saved) => {
-        if (!controller.signal.aborted) setTasks(saved);
+        if (!controller.signal.aborted) setStories(saved.filter(isUserStory));
       })
       .catch((error: Error) => {
         if (!controller.signal.aborted) setTasksError(error.message);
@@ -108,7 +112,14 @@ export function useRequirementsWorkspace(
     const controller = new AbortController();
     getRequirementsTask(projectId, taskId, controller.signal)
       .then((saved) => {
-        if (!controller.signal.aborted) setTask(saved);
+        if (controller.signal.aborted) return;
+        if (isUserStory(saved)) {
+          setTask(saved);
+        } else {
+          setTask(undefined);
+          setTaskId(undefined);
+          setTaskError("");
+        }
       })
       .catch((error: Error) => {
         if (!controller.signal.aborted) setTaskError(error.message);
@@ -207,7 +218,7 @@ export function useRequirementsWorkspace(
         sessionId,
         turnId,
       );
-      selectTask(saved.id);
+      selectTask(isUserStory(saved) ? saved.id : undefined);
       reloadTasks();
       reloadChat();
     });
@@ -222,7 +233,7 @@ export function useRequirementsWorkspace(
         status,
       );
       setTask(updated);
-      setTasks((current) =>
+      setStories((current) =>
         current?.map((item) => (item.id === updated.id ? updated : item)),
       );
     });
@@ -244,7 +255,7 @@ export function useRequirementsWorkspace(
     sessionId,
     sessionError,
     chatError,
-    tasks,
+    stories,
     taskId,
     tasksError,
     taskError,

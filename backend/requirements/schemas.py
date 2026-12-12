@@ -1,6 +1,7 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
+from agent_runs.models import Run, RunRequest
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 Status = Literal["analyzing", "backlog", "todo", "in_progress", "done"]
@@ -28,7 +29,7 @@ class AgentReply(BaseModel):
     proposal: ProposalDraft | None
 
 
-class MessageInput(BaseModel):
+class MessageInput(RunRequest):
     message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=12000)]
     selected_task_id: int | None = Field(default=None, gt=0)
 
@@ -92,5 +93,6 @@ class Turn(BaseModel):
 
 
 class Chat(BaseModel):
+    latest_run: Run | None = None
     session: Session
     turns: list[Turn]

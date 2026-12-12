@@ -16,6 +16,7 @@ sessions = table(
     column("project_id"),
     column("thread_id"),
     column("title"),
+    column("ticket_id"),
     column("created_at"),
     column("worktree_path"),
     column("task_branch"),
@@ -46,24 +47,19 @@ def database_connection():
 def project_operation(project_id: int):
     try:
         with database.project_engine().connect() as connection:
-            acquired = connection.scalar(select(func.pg_try_advisory_lock(project_id)))
+            connection.execute(select(func.pg_advisory_lock(project_id)))
             try:
-                connection.commit()
-                if not acquired:
-                    raise HTTPException(409, "Codex is already working on this project.")
-                yield connection
+                yield
             finally:
-                if acquired:
-                    # A session-level lock spans the commits that checkpoint external Git operations.
-                    try:
-                        connection.rollback()
-                        connection.execute(select(func.pg_advisory_unlock(project_id)))
-                        connection.commit()
-                    except SQLAlchemyError:
-                        connection.invalidate()
-                        raise
+                try:
+                    connection.rollback()
+                    connection.execute(select(func.pg_advisory_unlock(project_id)))
+                    connection.commit()
+                except SQLAlchemyError:
+                    connection.invalidate()
+                    raise
     except (RuntimeError, SQLAlchemyError, ValueError) as error:
-        logger.exception("Could not save the coding task")
+        logger.exception("Could not prepare the shared checkout")
         raise HTTPException(500, "Could not save the coding task. Check the backend logs.") from error
 
 
@@ -72,8 +68,8 @@ def list_for_project(connection: Connection, project_id: int) -> MappingResult:
     return connection.execute(statement).mappings()
 
 
-def insert_session(connection: Connection, project_id: int) -> RowMapping:
-    statement = insert(sessions).values(project_id=project_id, title="New session").returning(*sessions.c)
+def insert_session(connection: Connection, project_id: int, ticket_id: int | None = None) -> RowMapping:
+    statement = insert(sessions).values(project_id=project_id, title="New session", ticket_id=ticket_id).returning(*sessions.c)
     return connection.execute(statement).mappings().one()
 
 

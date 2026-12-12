@@ -4,6 +4,11 @@ from uuid import uuid4
 from fastapi import HTTPException
 from sqlalchemy.engine import RowMapping
 
+from agent_runs.models import ACTIVE, Run
+from agent_runs.repository import latest
+from agent_runs.progress import report as report_progress
+from database import session_operation
+from requirements.repository import find_task
 from projects.service import find_project, local_checkout
 
 from . import codex_client
@@ -57,21 +62,32 @@ def list_sessions(project_id: int) -> list[SessionResponse]:
         return [session_response(row) for row in list_for_project(connection, project_id)]
 
 
-def create_session(project_id: int) -> SessionResponse:
+def create_session(project_id: int, ticket_id: int | None = None) -> SessionResponse:
     with database_connection() as connection:
         local_checkout(find_project(connection, project_id)["clone_path"])
-        return session_response(insert_session(connection, project_id))
+        if ticket_id is not None:
+            find_task(connection, project_id, ticket_id)
+        return session_response(insert_session(connection, project_id, ticket_id))
 
 
 def get_session(project_id: int, session_id: int) -> ChatResponse:
     with database_connection() as connection:
         session = find_session(connection, project_id, session_id)
         project = find_project(connection, project_id)
-    return load_chat(session, project)
+        run = latest(connection, project_id, session_id, lock=True)
+        if run and run["prior_messages"] is not None and run["status"] in ACTIVE:
+            chat = ChatResponse(session=session_response(session), messages=run["prior_messages"])
+        else:
+            # Hold a share lock through this read so setup cannot start the SDK
+            # turn before capturing the transcript displayed alongside its stream.
+            chat = load_chat(session, project)
+        if run:
+            chat.latest_run = Run.model_validate(run)
+        return chat
 
 
-def send_message(project_id: int, session_id: int, prompt: str) -> ChatResponse:
-    with project_operation(project_id) as connection:
+def execute_turn(project_id: int, session_id: int, prompt: str) -> SessionResponse:
+    with session_operation(session_id) as connection:
         project = find_project(connection, project_id)
         session = find_session(connection, project_id, session_id)
         response = session_response(session)
@@ -88,18 +104,22 @@ def send_message(project_id: int, session_id: int, prompt: str) -> ChatResponse:
                     raise TaskGitError("Could not find the linked pull request. Check repository access and try again.")
                 if pr.closed:
                     session = delivery_state(connection, session, DELIVERY_CLOSED, CLOSED_MESSAGE)
-                    return load_chat(session, project)
-            if session["worktree_path"] is None:
-                title = " ".join(prompt.split())
-                if len(title) > 80:
-                    title = f"{title[:79].rstrip()}…"
-                base, base_commit = repository.fetch_default_branch()
-                branch = f"codex/task-{session_id}-{uuid4().hex[:12]}"
-                session = save_session(
-                    connection, session, title=title, base_branch=base, base_commit=base_commit,
-                    task_branch=branch, worktree_path=str(repository.worktree_path(branch)),
-                )
-            cwd = task_worktree(repository, session, create=session["thread_id"] is None)
+                    return session_response(session)
+            if session["thread_id"] is None:
+                with project_operation(project_id):
+                    if session["worktree_path"] is None:
+                        title = " ".join(prompt.split())
+                        if len(title) > 80:
+                            title = f"{title[:79].rstrip()}…"
+                        base, base_commit = repository.fetch_default_branch()
+                        branch = f"codex/task-{session_id}-{uuid4().hex[:12]}"
+                        session = save_session(
+                            connection, session, title=title, base_branch=base, base_commit=base_commit,
+                            task_branch=branch, worktree_path=str(repository.worktree_path(branch)),
+                        )
+                    cwd = task_worktree(repository, session, create=True)
+            else:
+                cwd = task_worktree(repository, session)
             if head_commit(cwd) != (session["delivery_commit"] or session["base_commit"]):
                 raise TaskGitError("The task branch changed outside the app. Restore its expected commit to continue.")
         except TaskGitError as error:
@@ -128,15 +148,14 @@ def send_message(project_id: int, session_id: int, prompt: str) -> ChatResponse:
                         connection, session, DELIVERY_PENDING, "Publishing is pending. Retry to continue.",
                         delivery_body=report.pr_body(),
                     )
+                    report_progress("status", "publishing")
                     session = publish(connection, repository, session)
 
-            return ChatResponse(
-                session=session_response(session), messages=codex_client.read_chat(thread, structured=True),
-            )
+            return session_response(session)
 
 
 def retry_publishing(project_id: int, session_id: int) -> SessionResponse:
-    with project_operation(project_id) as connection:
+    with session_operation(session_id) as connection:
         project = find_project(connection, project_id)
         session = find_session(connection, project_id, session_id)
         if session["delivery_status"] in RETRYABLE:

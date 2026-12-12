@@ -31,8 +31,15 @@ def _format_chat(turns: list[Turn], *, structured: bool) -> list[ChatMessage]:
                     messages.append(ChatMessage(id=item.id, role="user", text=text))
             elif item.type == "agentMessage" and item.text:
                 if item.phase is None or item.phase.value == "final_answer":
-                    report = completion_report(item.text) if structured else None
-                    reply = ChatMessage(id=item.id, role="assistant", text=report.chat_reply() if report else item.text)
+                    if structured:
+                        report = completion_report(item.text)
+                        if report is None:
+                            reply = ChatMessage(id=item.id, role="status", text="Codex returned an invalid completion report.")
+                            continue
+                        text = report.chat_reply()
+                    else:
+                        text = item.text
+                    reply = ChatMessage(id=item.id, role="assistant", text=text)
         if reply is not None:
             messages.append(reply)
         if turn.status in {TurnStatus.failed, TurnStatus.interrupted}:
@@ -44,10 +51,6 @@ def _format_chat(turns: list[Turn], *, structured: bool) -> list[ChatMessage]:
         elif turn.status == TurnStatus.completed and reply is None:
             messages.append(ChatMessage(id=f"{turn.id}-status", role="status", text="Codex finished this turn."))
     return messages
-
-
-def read_chat(thread: Thread, *, structured: bool) -> list[ChatMessage]:
-    return _format_chat(thread.read(include_turns=True).thread.turns, structured=structured)
 
 
 def run_turn(thread: Thread, message: str) -> tuple[bool, CompletionReport | None]:

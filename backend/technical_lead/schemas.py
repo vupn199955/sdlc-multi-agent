@@ -1,6 +1,7 @@
 from datetime import datetime
 from typing import Annotated, Literal, Self
 
+from agent_runs.models import Run, RunRequest
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from requirements.schemas import Markdown, ReviewOutcome, Task, TaskComment, TaskLayer, TaskSummary, Title
@@ -49,7 +50,7 @@ class StoryInput(BaseModel):
     story_id: int = Field(gt=0, strict=True)
 
 
-class MessageInput(BaseModel):
+class MessageInput(RunRequest):
     message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=12000)]
 
 
@@ -79,6 +80,7 @@ class Turn(BaseModel):
 
 
 class Chat(BaseModel):
+    latest_run: Run | None = None
     session: Session
     story: Task | None
     turns: list[Turn]

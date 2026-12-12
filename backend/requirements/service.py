@@ -1,10 +1,12 @@
 from fastapi import HTTPException
 
+from agent_runs.models import ACTIVE, Run
+from agent_runs.repository import latest
 from database import session_operation
 from projects.service import find_project, local_checkout
 
 from . import codex_client, repository as repo
-from .schemas import AgentReply, Chat, MessageInput, Proposal, Session, StatusInput, Task, TaskComment, TaskSummary, Turn
+from .schemas import AgentReply, Chat, Proposal, Session, StatusInput, Task, TaskComment, TaskSummary, Turn
 
 
 def load_chat(conn, session) -> Chat:
@@ -42,7 +44,14 @@ def create_session(project_id: int) -> Session:
 
 def get_session(project_id: int, session_id: int) -> Chat:
     with repo.connection() as conn:
-        return load_chat(conn, repo.find_session(conn, project_id, session_id))
+        session = repo.find_session(conn, project_id, session_id)
+        run = latest(conn, project_id, session_id)
+        chat = load_chat(conn, session)
+        if run:
+            chat.latest_run = Run.model_validate(run)
+            if run["status"] in ACTIVE:
+                chat.turns = [turn for turn in chat.turns if turn.id != run["turn_id"]]
+        return chat
 
 
 def record_reply(conn, session_id: int, turn_id: int, reply: AgentReply, task: Task | None):
@@ -63,40 +72,23 @@ def record_reply(conn, session_id: int, turn_id: int, reply: AgentReply, task: T
     repo.save_turn(conn, turn_id, **values)
 
 
-def send_message(project_id: int, session_id: int, payload: MessageInput) -> Chat:
-    # Scope the session before taking a lock for its ID.
-    with repo.connection() as conn:
-        repo.find_session(conn, project_id, session_id)
-
+def execute_turn(project_id, session_id, turn_id, message, context):
     with session_operation(session_id) as conn:
         session = repo.find_session(conn, project_id, session_id)
         cwd = local_checkout(find_project(conn, project_id)["clone_path"])
-        task = None
-        if payload.selected_task_id is not None:
-            task = Task.model_validate(repo.find_task(conn, project_id, payload.selected_task_id))
-        turn_id = repo.begin_turn(conn, session_id, payload.message)
-        if session["title"] == "New session":
-            title = " ".join(payload.message.split())
-            repo.save_session(conn, session_id, title=title if len(title) <= 80 else f"{title[:79].rstrip()}…")
+        task = Task.model_validate(context) if context is not None else None
         conn.commit()
-
-        try:
-            with codex_client.codex_client(cwd) as codex:
-                thread = codex_client.open_thread(codex, cwd, session["thread_id"])
-                if session["thread_id"] is None:
-                    repo.save_session(conn, session_id, thread_id=thread.id)
-                    conn.commit()
-                reply = codex_client.run_turn(thread, payload.message, task)
-        except HTTPException as error:
-            repo.save_turn(conn, turn_id, error=str(error.detail))
-            conn.commit()
-            raise
+        with codex_client.codex_client(cwd) as codex:
+            thread = codex_client.open_thread(codex, cwd, session["thread_id"])
+            if session["thread_id"] is None:
+                repo.save_session(conn, session_id, thread_id=thread.id)
+                conn.commit()
+            reply = codex_client.run_turn(thread, message, task)
 
         # Serialize proposal supersession with Apply for this session.
-        session = repo.find_session(conn, project_id, session_id, lock=True)
+        repo.find_session(conn, project_id, session_id, lock=True)
         record_reply(conn, session_id, turn_id, reply, task)
         conn.commit()
-        return load_chat(conn, session)
 
 
 def list_tasks(project_id: int) -> list[TaskSummary]:

@@ -5,6 +5,8 @@ import tempfile
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
+from threading import Event
+from uuid import uuid4
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -12,10 +14,16 @@ from fastapi.testclient import TestClient
 from openai_codex import InvalidRequestError
 from openai_codex.models import ItemCompletedNotification
 from openai_codex.types import TurnCompletedNotification, TurnStatus
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, insert, delete, text
 from sqlalchemy.pool import StaticPool
 from coding_sessions.task_git import TaskGitError, run_command
 from main import app
+from agent_runs.worker import recover, work_once
+from agent_runs.progress import report
+from requirements.repository import create_task
+from coding_sessions import codex_client
+from projects.repository import projects
+from run_helpers import await_run
 
 
 class TaskDeliveryTests(unittest.TestCase):
@@ -37,34 +45,57 @@ class TaskDeliveryTests(unittest.TestCase):
         self.base_commit = self.git(self.clone, "rev-parse", "HEAD")
         (self.clone / "base.txt").write_text("dirty original checkout\n")
 
-        # Exercise the route and checkpoint SQL without requiring a running PostgreSQL service.
-        engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
-        self.addCleanup(engine.dispose)
-        with engine.begin() as connection:
-            connection.connection.driver_connection.create_function("pg_try_advisory_lock", 1, lambda _: True)
-            connection.connection.driver_connection.create_function("pg_advisory_unlock", 1, lambda _: True)
-            connection.exec_driver_sql("ATTACH DATABASE ':memory:' AS public")
-            connection.exec_driver_sql(
-                "CREATE TABLE public.projects (id INTEGER PRIMARY KEY, owner TEXT, name TEXT, ssh_url TEXT,"
-                "clone_path TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"
-            )
-            connection.exec_driver_sql(
-                "CREATE TABLE public.coding_sessions (id INTEGER PRIMARY KEY, project_id INTEGER, title TEXT,"
-                "created_at TEXT DEFAULT CURRENT_TIMESTAMP, thread_id TEXT, worktree_path TEXT, task_branch TEXT,"
-                "base_branch TEXT, base_commit TEXT, delivery_status TEXT DEFAULT 'idle', delivery_message TEXT,"
-                "delivery_commit TEXT, pending_commit TEXT, pending_pushed BOOLEAN DEFAULT FALSE,"
-                "delivery_body TEXT, pr_url TEXT)"
-            )
-            connection.exec_driver_sql(
-                "INSERT INTO public.projects (id, owner, name, ssh_url, clone_path) VALUES (?, ?, ?, ?, ?)",
-                (1, "example", "project", str(self.remote), str(self.clone)),
-            )
+        self.dsn = os.getenv("REQUIREMENTS_TEST_DSN")
+        if self.dsn:
+            engine = create_engine(self.dsn)
+            self.addCleanup(engine.dispose)
+            with engine.begin() as conn:
+                self.project = conn.scalar(insert(projects).values(
+                    owner="example", name="project", ssh_url=str(self.remote), clone_path=str(self.clone),
+                ).returning(projects.c.id))
+            def cleanup_project():
+                with engine.begin() as conn:
+                    conn.execute(delete(projects).where(projects.c.id == self.project))
+            self.addCleanup(cleanup_project)
+        else:
+            self.project = 1
+            # Exercise the route and checkpoint SQL without requiring a running PostgreSQL service.
+            engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+            self.addCleanup(engine.dispose)
+            with engine.begin() as connection:
+                connection.connection.driver_connection.create_function("pg_try_advisory_lock", 1, lambda _: True)
+                connection.connection.driver_connection.create_function("pg_advisory_unlock", 1, lambda _: True)
+                connection.connection.driver_connection.create_function("pg_advisory_lock", 1, lambda _: True)
+                connection.exec_driver_sql("ATTACH DATABASE ':memory:' AS public")
+                connection.exec_driver_sql(
+                    "CREATE TABLE public.projects (id INTEGER PRIMARY KEY, owner TEXT, name TEXT, ssh_url TEXT,"
+                    "clone_path TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"
+                )
+                connection.exec_driver_sql(
+                    "CREATE TABLE public.coding_sessions (id INTEGER PRIMARY KEY, project_id INTEGER, title TEXT,"
+                    "created_at TEXT DEFAULT CURRENT_TIMESTAMP, thread_id TEXT, worktree_path TEXT, task_branch TEXT,"
+                    "base_branch TEXT, base_commit TEXT, delivery_status TEXT DEFAULT 'idle', delivery_message TEXT,"
+                    "delivery_commit TEXT, pending_commit TEXT, pending_pushed BOOLEAN DEFAULT FALSE,"
+                    "delivery_body TEXT, pr_url TEXT, ticket_id INTEGER)"
+                )
+                connection.exec_driver_sql(
+                    "CREATE TABLE public.agent_runs (id INTEGER PRIMARY KEY, project_id INTEGER, agent TEXT, "
+                    "session_id INTEGER, request_id TEXT, operation TEXT, message TEXT, ticket_id INTEGER, "
+                    "turn_id INTEGER, context JSON, prior_messages JSON, status TEXT DEFAULT 'queued', error TEXT)"
+                )
+                connection.exec_driver_sql(
+                    "CREATE TABLE public.agent_run_events (id INTEGER PRIMARY KEY, run_id INTEGER, kind TEXT, value TEXT)"
+                )
+                connection.exec_driver_sql(
+                    "INSERT INTO public.projects (id, owner, name, ssh_url, clone_path) VALUES (?, ?, ?, ?, ?)",
+                    (1, "example", "project", str(self.remote), str(self.clone)),
+                )
         self.engine = engine
         self.enterContext(patch("database.project_engine", return_value=engine))
         self.enterContext(patch("coding_sessions.codex_client.codex_client", self.codex_client))
         self.enterContext(patch("codex_runtime.CodexClient", self.history_client))
         self.enterContext(patch("coding_sessions.task_git.run_command", self.run_task_command))
-        self.client = self.enterContext(TestClient(app))
+        self.client = self.enterContext(TestClient(app)) if self.dsn else TestClient(app)
         self.cwd_seen = []
         self.threads = {}
         self.prs = {}
@@ -121,7 +152,7 @@ class TaskDeliveryTests(unittest.TestCase):
         def start(**options):
             self.assertEqual(options["cwd"], cwd)
             check_unit_test_instructions(options)
-            thread = FakeThread(str(len(self.threads) + 1), cwd, self.cwd_seen)
+            thread = FakeThread(uuid4().hex, cwd, self.cwd_seen)
             self.threads[thread.id] = thread
             return thread
 
@@ -144,19 +175,26 @@ class TaskDeliveryTests(unittest.TestCase):
         yield SimpleNamespace(initialize=lambda: None, thread_read=read)
 
     def new_session(self):
-        response = self.client.post("/projects/1/coding-sessions")
+        response = self.client.post(f"/projects/{self.project}/coding-sessions")
         self.assertEqual(response.status_code, 201)
-        return f"/projects/1/coding-sessions/{response.json()['id']}"
+        return f"/projects/{self.project}/coding-sessions/{response.json()['id']}"
+
+    def finish_run(self, session, response):
+        self.assertEqual(response.status_code, 202, response.text)
+        if not self.dsn:
+            with self.engine.connect() as conn:
+                self.assertTrue(work_once(conn))
+        return await_run(self.client, session, response)
 
     def send(self, session, message):
         response = self.client.post(f"{session}/messages", json={"message": message})
-        self.assertEqual(response.status_code, 200, response.text)
-        return response.json()
+        self.finish_run(session, response)
+        return self.client.get(session).json()
 
     def retry(self, session):
         response = self.client.post(f"{session}/retry-publishing")
-        self.assertEqual(response.status_code, 200, response.text)
-        return response.json()
+        self.finish_run(session, response)
+        return self.client.get(session).json()["session"]
 
     def test_worktree_isolation_and_followup_updates_the_same_pr(self):
         first = self.new_session()
@@ -182,6 +220,68 @@ class TaskDeliveryTests(unittest.TestCase):
         self.assertTrue(closed["read_only"])
         self.assertEqual(closed["delivery_status"], "closed")
         self.assertEqual(len(self.cwd_seen), 3)
+
+    @unittest.skipUnless(os.getenv("REQUIREMENTS_TEST_DSN"), "Requires PostgreSQL locks")
+    def test_parallel_tickets_stay_independent_and_submissions_are_idempotent(self):
+        with self.engine.begin() as conn:
+            tickets = [create_task(conn, self.project, title=title, body_markdown=title, status="todo")["id"]
+                       for title in ("First", "Second")]
+        base = f"/projects/{self.project}/coding-sessions"
+        sessions = [f"{base}/{self.client.post(base, json={'ticket_id': ticket}).json()['id']}"
+                    for ticket in [*tickets, tickets[0], None]]
+        entered = [Event() for _ in sessions]
+        release = [Event() for _ in sessions]
+        execute = codex_client.run_turn
+        def wait_for_release(thread, prompt):
+            index = int(prompt)
+            report("activity", f"Checking ticket {index}")
+            entered[index].set()
+            self.assertTrue(release[index].wait(10))
+            return execute(thread, prompt)
+
+        activity = f"/projects/{self.project}/activity"
+        with patch.object(codex_client, "run_turn", wait_for_release):
+            try:
+                submissions = []
+                for i, session in enumerate(sessions):
+                    payload = {"message": str(i), "request_id": str(uuid4())}
+                    sent = self.client.post(f"{session}/messages", json=payload)
+                    self.assertEqual(sent.status_code, 202, sent.text)
+                    duplicate = self.client.post(f"{session}/messages", json=payload)
+                    self.assertEqual(duplicate.json()["id"], sent.json()["id"])
+                    submissions.append(sent)
+                for event in entered[:3]:
+                    self.assertTrue(event.wait(5), "Three independent worktrees should reach Codex concurrently")
+                self.assertFalse(entered[3].is_set())
+                with self.engine.begin() as conn:
+                    recover(conn)
+                active = self.client.get(activity).json()
+                self.assertEqual([r["ticket_id"] for r in active], [*tickets, tickets[0], None])
+                self.assertEqual(active[-1]["status"], "queued")
+                self.assertEqual(self.client.post(f"{sessions[0]}/messages", json={"message": "Overlap"}).status_code, 409)
+                for i, session in enumerate(sessions):
+                    chat = self.client.get(session).json()
+                    self.assertEqual(chat["messages"], [])
+                    self.assertEqual(chat["latest_run"]["id"], submissions[i].json()["id"])
+                release[0].set()
+                self.assertEqual(await_run(self.client, sessions[0], submissions[0])["status"], "completed")
+                self.assertTrue(entered[3].wait(5))
+                self.assertEqual(len(self.client.get(activity).json()), 3)
+            finally:
+                for event in release:
+                    event.set()
+            for session, sent in zip(sessions, submissions):
+                self.assertEqual(await_run(self.client, session, sent)["status"], "completed")
+            self.assertEqual(len(set(self.cwd_seen)), 4)
+            self.assertEqual(self.client.get(activity).json(), [])
+            for i, sent in enumerate(submissions):
+                stream = self.client.get(f"/projects/{self.project}/runs/{sent.json()['id']}/events").text
+                self.assertIn(f"Checking ticket {i}", stream)
+                self.assertNotIn(f"Checking ticket {(i + 1) % 4}", stream)
+                self.assertIn('"value": "publishing"', stream)
+            replay = self.client.post(f"{sessions[-1]}/messages", json=payload)
+            self.assertEqual(replay.json()["id"], submissions[-1].json()["id"])
+            self.assertEqual(replay.json()["status"], "completed")
 
     def test_retry_recovers_from_push_failure_and_lost_pr_response(self):
         session = self.new_session()
@@ -265,8 +365,8 @@ class TaskDeliveryTests(unittest.TestCase):
         session = self.new_session()
         session_id = int(session.rsplit("/", 1)[1])
         with self.engine.begin() as connection:
-            connection.exec_driver_sql(
-                "UPDATE public.coding_sessions SET thread_id = ? WHERE id = ?", ("legacy", session_id),
+            connection.execute(
+                text("UPDATE public.coding_sessions SET thread_id = :thread WHERE id = :id"), {"thread": "legacy", "id": session_id},
             )
         self.threads["legacy"] = FakeThread("legacy", str(self.clone), self.cwd_seen)
         self.threads["legacy"].stored_turns.append(SimpleNamespace(

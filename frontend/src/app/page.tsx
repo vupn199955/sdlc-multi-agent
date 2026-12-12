@@ -1,12 +1,18 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { listProjects, type Project } from "@/services/api";
+import {
+  type ActiveChat,
+  listProjects,
+  type Project,
+  projectActivity,
+} from "@/services/api";
 import { OnboardProject } from "./onboard-project";
 import { ProjectWorkspace } from "./project-workspace";
 import { RequirementsWorkspace } from "./requirements-workspace";
 import { TechnicalLeadWorkspace } from "./technical-lead-workspace";
 import { TicketBoard } from "./ticket-board";
+import { readWorkspace, workspaceLink } from "./workspace-navigation";
 import { WorkspacePane } from "./workspace-pane";
 
 const agents = [
@@ -32,11 +38,20 @@ type WorkspaceView = "project" | (typeof agents)[number]["view"];
 
 export default function Home() {
   const [projects, setProjects] = useState<Project[]>([]);
-  const [projectId, setProjectId] = useState("");
-  const [view, setView] = useState<WorkspaceView>("project");
+  const [{ projectId, view, sessionId, ticketId }, setRoute] = useState<{
+    projectId: string;
+    view: WorkspaceView;
+    sessionId?: number;
+    ticketId?: number;
+  }>({ projectId: "", view: "project" });
+  useEffect(() => {
+    const sync = () => setRoute(readWorkspace());
+    sync();
+    window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
+  }, []);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
-  const [running, setRunning] = useState(false);
   const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
@@ -154,10 +169,9 @@ export default function Home() {
                   title={`${project.owner}/${project.name}`}
                   className="agent-list-item truncate"
                   aria-pressed={selectedProject?.id === project.id}
-                  disabled={loading || running}
+                  disabled={loading}
                   onClick={() => {
-                    setProjectId(String(project.id));
-                    setView("project");
+                    window.location.hash = workspaceLink(project.id);
                   }}
                 >
                   {project.owner}/{project.name}
@@ -187,8 +201,9 @@ export default function Home() {
           <button
             type="button"
             className="agent-secondary mb-3 w-full text-left"
-            disabled={running}
-            onClick={() => setView("project")}
+            onClick={() => {
+              window.location.hash = workspaceLink(Number(projectId));
+            }}
           >
             Back to project
           </button>
@@ -196,54 +211,29 @@ export default function Home() {
       </aside>
       {selectedProject && view === "requirements" ? (
         <RequirementsWorkspace
-          key={selectedProject.id}
+          key={`${selectedProject.id}-${sessionId}-${ticketId}`}
+          initialTaskId={ticketId}
           project={selectedProject}
-          running={running}
-          onRunningChange={setRunning}
+          initialSessionId={sessionId}
         />
       ) : selectedProject && view === "technicalLead" ? (
         <TechnicalLeadWorkspace
-          key={selectedProject.id}
+          key={`${selectedProject.id}-${sessionId}`}
           project={selectedProject}
-          running={running}
-          onRunningChange={setRunning}
+          initialSessionId={sessionId}
         />
       ) : selectedProject && view === "coding" ? (
         <ProjectWorkspace
-          key={selectedProject.id}
+          key={`${selectedProject.id}-${sessionId}`}
           project={selectedProject}
-          running={running}
-          onRunningChange={setRunning}
+          initialSessionId={sessionId}
         />
       ) : selectedProject ? (
         <WorkspacePane title="Project workspace" label="Project overview">
           <h2 className="font-mono text-base font-semibold wrap-anywhere text-emerald-800 dark:text-emerald-300">
             {selectedProject.owner}/{selectedProject.name}
           </h2>
-          <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {agents.map((agent) => (
-              <button
-                key={agent.view}
-                type="button"
-                className="agent-entry justify-start"
-                onClick={() => setView(agent.view)}
-              >
-                <span className="flex w-full items-start justify-between gap-2 text-base font-semibold">
-                  {agent.name}
-                  <span
-                    aria-hidden="true"
-                    className="text-emerald-700 dark:text-emerald-400"
-                  >
-                    →
-                  </span>
-                </span>
-                <span className="text-sm text-stone-600 dark:text-stone-400">
-                  {agent.description}
-                </span>
-              </button>
-            ))}
-          </div>
-          <TicketBoard
+          <ProjectBoard
             key={selectedProject.id}
             projectId={selectedProject.id}
           />
@@ -267,5 +257,97 @@ export default function Home() {
         </WorkspacePane>
       )}
     </div>
+  );
+}
+
+function ProjectBoard({ projectId }: { projectId: number }) {
+  const [runs, setRuns] = useState<ActiveChat[]>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    let fetching = false;
+    async function refresh() {
+      if (fetching || document.hidden) return;
+      fetching = true;
+      try {
+        const result = await projectActivity(projectId, controller.signal);
+        if (!controller.signal.aborted) {
+          setRuns(result);
+          setError("");
+        }
+      } catch (error) {
+        if (!controller.signal.aborted)
+          setError(
+            error instanceof Error ? error.message : "Could not load activity.",
+          );
+      } finally {
+        fetching = false;
+      }
+    }
+    void refresh();
+    const interval = window.setInterval(refresh, 3000);
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      controller.abort();
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [projectId]);
+  return (
+    <>
+      {error && (
+        <p role="alert" className="agent-error">
+          {error}
+        </p>
+      )}
+      <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {agents.map((agent) => {
+          const active = runs?.filter((run) => run.agent === agent.view) ?? [];
+          const count = new Set(
+            active.map((run) => run.ticket_id).filter((id) => id !== null),
+          ).size;
+          return (
+            <section key={agent.view} className="workflow-card min-w-0">
+              <a
+                className="workflow-link font-semibold"
+                href={workspaceLink(projectId, agent.view)}
+              >
+                {agent.name} →
+              </a>
+              <p className="text-sm">{agent.description}</p>
+              <p className="text-xs font-semibold">
+                {error
+                  ? "Activity unavailable"
+                  : !runs
+                    ? "Loading activity…"
+                    : `${active.length ? "Working" : "Idle"} · ${count} ${count === 1 ? "ticket" : "tickets"}`}
+              </p>
+              {active.length > 0 && (
+                <ul className="grid gap-1">
+                  {active.map((run) => (
+                    <li key={run.id}>
+                      <a
+                        className="workflow-link block truncate text-sm"
+                        href={workspaceLink(
+                          projectId,
+                          agent.view,
+                          run.session_id,
+                        )}
+                      >
+                        {run.ticket_id ? `#${run.ticket_id} · ` : ""}Chat{" "}
+                        {run.session_id} · {run.status}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          );
+        })}
+      </div>
+      <TicketBoard projectId={projectId} runs={runs ?? []} />
+    </>
   );
 }

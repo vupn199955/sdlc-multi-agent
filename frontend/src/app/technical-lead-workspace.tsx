@@ -18,24 +18,26 @@ import {
   type TechnicalLeadSession,
   type TechnicalReview,
 } from "@/services/api";
+import { RunProgress, useChatRun } from "./chat-run";
 import { reviewOutcomes, TaskDetail, taskLayers } from "./project-task-detail";
 import { TaskMarkdown } from "./task-markdown";
 import { LaneLink, WorkflowBoard } from "./workflow-board";
+import { rememberSession } from "./workspace-navigation";
 import { WorkspacePane } from "./workspace-pane";
 
 export function TechnicalLeadWorkspace({
   project,
-  running,
-  onRunningChange,
+  initialSessionId,
 }: {
   project: Project;
-  running: boolean;
-  onRunningChange: (running: boolean) => void;
+  initialSessionId?: number;
 }) {
   const projectId = project.id;
   const [sessions, setSessions] = useState<TechnicalLeadSession[]>();
   const [stories, setStories] = useState<RequirementsTaskSummary[]>();
-  const [sessionId, setSessionId] = useState<number>();
+  const [sessionId, setSessionId] = useState<number | undefined>(
+    initialSessionId,
+  );
   const [chat, setChat] = useState<TechnicalLeadChat>();
   const [ticket, setTicket] = useState<RequirementsTask>();
   const [message, setMessage] = useState("");
@@ -51,6 +53,18 @@ export function TechnicalLeadWorkspace({
   const current = chat?.session.id === sessionId ? chat : undefined;
   const story = current?.story;
   const turns = current?.turns;
+
+  const live = useChatRun(
+    projectId,
+    sessionId,
+    current?.latest_run,
+    reloadChat,
+  );
+  const running = Boolean(busy) || live.active;
+
+  useEffect(() => {
+    if (sessionId) rememberSession(projectId, "technicalLead", sessionId);
+  }, [projectId, sessionId]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: Reloads increment the request version.
   useEffect(() => {
@@ -118,9 +132,8 @@ export function TechnicalLeadWorkspace({
     action: NonNullable<typeof busy>,
     work: () => Promise<void>,
   ) {
-    if (running) return;
+    if (busy) return;
     setBusy(action);
-    onRunningChange(true);
     setActionError("");
     try {
       await work();
@@ -139,7 +152,6 @@ export function TechnicalLeadWorkspace({
         reloadChat();
     } finally {
       setBusy(undefined);
-      onRunningChange(false);
     }
   }
 
@@ -167,7 +179,7 @@ export function TechnicalLeadWorkspace({
     event.preventDefault();
     if (sessionId === undefined || !story || !message.trim()) return;
     void runAction("send", async () => {
-      setChat(
+      live.follow(
         await sendTechnicalLeadMessage(projectId, sessionId, message.trim()),
       );
       setMessage("");
@@ -177,7 +189,7 @@ export function TechnicalLeadWorkspace({
   function review() {
     if (sessionId === undefined || !story) return;
     void runAction("review", async () => {
-      setChat(await runTechnicalReview(projectId, sessionId));
+      live.follow(await runTechnicalReview(projectId, sessionId));
     });
   }
 
@@ -200,7 +212,7 @@ export function TechnicalLeadWorkspace({
   }
 
   const detail = ticket ?? story;
-  const locked = Boolean(turns?.length);
+  const locked = Boolean(turns?.length) || live.active;
   const reviews = (turns ?? [])
     .flatMap((turn) =>
       turn.review ? [{ id: turn.id, review: turn.review }] : [],
@@ -222,7 +234,7 @@ export function TechnicalLeadWorkspace({
             type="button"
             className="agent-secondary"
             onClick={newSession}
-            disabled={running || !sessions}
+            disabled={Boolean(busy) || !sessions}
           >
             {busy === "create" ? "Creating…" : "+ New session"}
           </button>
@@ -247,7 +259,7 @@ export function TechnicalLeadWorkspace({
               <button
                 type="button"
                 className="agent-list-item grid gap-0.5 wrap-anywhere"
-                disabled={running}
+                disabled={Boolean(busy)}
                 aria-pressed={sessionId === item.id}
                 onClick={() => chooseSession(item.id)}
               >
@@ -395,7 +407,7 @@ export function TechnicalLeadWorkspace({
                 <LaneLink lane="context">Open Story</LaneLink>
               </p>
             )}
-            {story && !turns?.length && (
+            {story && !turns?.length && !live.active && (
               <p className="text-sm">
                 Ask about the story or run a technical review.
               </p>
@@ -421,11 +433,10 @@ export function TechnicalLeadWorkspace({
                 )}
               </article>
             ))}
-            {(busy === "send" || busy === "review" || busy === "apply") && (
-              <p role="status" className="text-sm">
-                {busy === "apply" ? "Applying review…" : "Codex is working…"}
-              </p>
-            )}
+            {(live.active ||
+              !current?.turns.some(
+                (turn) => turn.id === live.run?.turn_id && turn.error,
+              )) && <RunProgress live={live} />}
           </div>
           <form
             onSubmit={send}

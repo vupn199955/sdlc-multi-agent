@@ -55,6 +55,26 @@ Paste the repository's SSH clone URL and submit the form. The backend waits
 up to two minutes for Git and records the project after the clone succeeds.
 The onboarding endpoint is intended for local use.
 
+### Follow agent work
+
+Apply the Alembic migrations before starting FastAPI. Each API process starts
+three background workers. A message, technical review, or publication retry
+returns HTTP 202 with a run ID once PostgreSQL accepts it. The client sends
+a UUID in `request_id` and can reuse that ID to recover from a lost response.
+Each session accepts one active run. Additional sessions can work independently.
+
+Follow the reply and activity in chat or switch to another project. The board
+shows each agent's active chats and distinct ticket count. **Start coding chat**
+opens a ticket-linked session with its brief in the composer. A free-form chat
+also appears as active work.
+
+The chat URL reopens the selected session after a refresh. The run's
+`GET /projects/{project_id}/runs/{run_id}/events` stream replays ordered
+events and supports `Last-Event-ID` on reconnect. Closing the browser leaves
+accepted work running. After a backend interruption, workers pick up queued
+runs and mark abandoned runs interrupted. Open the chat to inspect the result
+or retry a pending publication.
+
 ### Use the coding agent
 
 Run `codex login` as the same local user that runs FastAPI. The Python SDK
@@ -64,7 +84,7 @@ On the Coding Agent page, choose an onboarded project, select **New session**,
 and send a coding request. The first message fetches the repository's default
 branch and creates a dedicated Git worktree and `codex/` branch under
 `.worktrees` inside the configured clone root. Follow-ups reuse that worktree.
-The backend serializes coding and publishing within each project. Keep the API
+Each session has its own worktree and branch. Separate sessions can run and publish concurrently. Keep the API
 bound to `127.0.0.1` for this local workflow.
 
 Apply `uv run alembic upgrade head` from `backend/` before starting the updated
@@ -108,8 +128,8 @@ discussion or review starts, use a new session to review a different story.
 
 Select **Run technical review** to preview a story comment and any proposed
 frontend or backend tickets. Select **Apply review** to save the comment and
-the tickets together. Open a child ticket in either task workspace, select
-**Copy implementation brief**, and paste it into a Coding Agent session.
+the tickets together. Select **Start coding chat** on the project board to implement a linked ticket,
+or use **Copy implementation brief** in either task workspace.
 
 To run the task and review persistence tests, set `REQUIREMENTS_TEST_DSN` to a SQLAlchemy
 PostgreSQL URL for a disposable database migrated to head and run

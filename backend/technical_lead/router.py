@@ -1,5 +1,7 @@
 from fastapi import APIRouter, Depends
 
+from agent_runs.models import Run, RunRequest
+from agent_runs.service import submit
 from browser_origin import check_browser_origin
 
 from . import service
@@ -29,14 +31,14 @@ def select_story(project_id: int, session_id: int, payload: StoryInput) -> Chat:
     return service.select_story(project_id, session_id, payload.story_id)
 
 
-@router.post("/{session_id}/messages", dependencies=write_dependencies)
-def send_message(project_id: int, session_id: int, payload: MessageInput) -> Chat:
-    return service.send_message(project_id, session_id, payload.message)
+@router.post("/{session_id}/messages", status_code=202, dependencies=write_dependencies)
+def send_message(project_id: int, session_id: int, payload: MessageInput) -> Run:
+    return submit(project_id, "technicalLead", session_id, payload.request_id, "message", payload.message)
 
 
-@router.post("/{session_id}/reviews", dependencies=write_dependencies)
-def run_review(project_id: int, session_id: int) -> Chat:
-    return service.send_message(project_id, session_id, "Run technical review", review_requested=True)
+@router.post("/{session_id}/reviews", status_code=202, dependencies=write_dependencies)
+def run_review(project_id: int, session_id: int, payload: RunRequest | None = None) -> Run:
+    return submit(project_id, "technicalLead", session_id, (payload or RunRequest()).request_id, "review", "Run technical review")
 
 
 @router.post("/{session_id}/reviews/{turn_id}/apply", dependencies=write_dependencies)

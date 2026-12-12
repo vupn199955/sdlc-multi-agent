@@ -18,6 +18,7 @@ import {
   type TaskStatus,
   updateRequirementsStatus,
 } from "@/services/api";
+import { RunProgress, useChatRun } from "./chat-run";
 import {
   TaskDetail,
   taskLayers,
@@ -26,6 +27,7 @@ import {
 } from "./project-task-detail";
 import { TaskMarkdown } from "./task-markdown";
 import { LaneLink, WorkflowBoard } from "./workflow-board";
+import { rememberSession } from "./workspace-navigation";
 import { WorkspacePane } from "./workspace-pane";
 
 function LoadError({ message, retry }: { message: string; retry: () => void }) {
@@ -43,23 +45,25 @@ function LoadError({ message, retry }: { message: string; retry: () => void }) {
 
 export function RequirementsWorkspace({
   project,
-  running,
-  onRunningChange,
+  initialSessionId,
+  initialTaskId,
 }: {
   project: Project;
-  running: boolean;
-  onRunningChange: (running: boolean) => void;
+  initialSessionId?: number;
+  initialTaskId?: number;
 }) {
   const projectId = project.id;
   const [sessions, setSessions] = useState<RequirementsSession[]>();
-  const [sessionId, setSessionId] = useState<number>();
+  const [sessionId, setSessionId] = useState<number | undefined>(
+    initialSessionId,
+  );
   const [chat, setChat] = useState<RequirementsChat>();
   const [sessionError, setSessionError] = useState("");
   const [chatError, setChatError] = useState("");
   const [sessionsVersion, setSessionsVersion] = useState(0);
   const [chatVersion, setChatVersion] = useState(0);
   const [tasks, setTasks] = useState<RequirementsTaskSummary[]>();
-  const [taskId, setTaskId] = useState<number>();
+  const [taskId, setTaskId] = useState<number | undefined>(initialTaskId);
   const [task, setTask] = useState<RequirementsTask>();
   const [tasksError, setTasksError] = useState("");
   const [taskError, setTaskError] = useState("");
@@ -69,7 +73,23 @@ export function RequirementsWorkspace({
   const [actionError, setActionError] = useState("");
   const log = useRef<HTMLDivElement>(null);
   const currentChat = chat?.session.id === sessionId ? chat : undefined;
+  const selectionSession = useRef<number | undefined>(
+    initialTaskId ? initialSessionId : undefined,
+  );
   const selectedTask = task?.id === taskId ? task : undefined;
+
+  const live = useChatRun(
+    projectId,
+    sessionId,
+    currentChat?.latest_run,
+    reloadChat,
+  );
+  const running = Boolean(busy) || live.active;
+
+  useEffect(() => {
+    if (sessionId)
+      rememberSession(projectId, "requirements", sessionId, taskId);
+  }, [projectId, sessionId, taskId]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: A reload increments the request version.
   useEffect(() => {
@@ -94,6 +114,11 @@ export function RequirementsWorkspace({
       .then((saved) => {
         if (controller.signal.aborted) return;
         setChat(saved);
+        if (selectionSession.current !== sessionId) {
+          selectionSession.current = sessionId;
+          setTaskId(saved.latest_run?.ticket_id ?? undefined);
+          setTaskError("");
+        }
         setSessions((current) =>
           current?.map((item) =>
             item.id === saved.session.id ? saved.session : item,
@@ -142,6 +167,8 @@ export function RequirementsWorkspace({
   function selectSession(id: number) {
     if (id === sessionId) return;
     setSessionId(id);
+    setTaskId(undefined);
+    setTaskError("");
     setChatError("");
     setActionError("");
     setDraft("");
@@ -168,7 +195,6 @@ export function RequirementsWorkspace({
     work: () => Promise<void>,
   ) {
     setBusy(action);
-    onRunningChange(true);
     setActionError("");
     try {
       await work();
@@ -182,7 +208,6 @@ export function RequirementsWorkspace({
       if (action === "status" || action === "apply") reloadTasks();
     } finally {
       setBusy(undefined);
-      onRunningChange(false);
     }
   }
 
@@ -212,10 +237,7 @@ export function RequirementsWorkspace({
         message,
         taskId,
       );
-      setChat(saved);
-      setSessions((current) =>
-        current?.map((item) => (item.id === sessionId ? saved.session : item)),
-      );
+      live.follow(saved);
       setDraft("");
     });
   }
@@ -274,7 +296,7 @@ export function RequirementsWorkspace({
             className="agent-secondary"
             type="button"
             onClick={newSession}
-            disabled={running || !sessions}
+            disabled={Boolean(busy) || !sessions}
           >
             {busy === "create" ? "Creating…" : "+ New session"}
           </button>
@@ -300,7 +322,7 @@ export function RequirementsWorkspace({
                 type="button"
                 title={item.title}
                 className="agent-list-item truncate"
-                disabled={running}
+                disabled={Boolean(busy)}
                 aria-pressed={sessionId === item.id}
                 onClick={() => selectSession(item.id)}
               >
@@ -462,11 +484,10 @@ export function RequirementsWorkspace({
                 )}
               </article>
             ))}
-            {busy === "send" && (
-              <p role="status" className="text-sm">
-                Codex is working…
-              </p>
-            )}
+            {(live.active ||
+              !currentChat?.turns.some(
+                (turn) => turn.id === live.run?.turn_id && turn.error,
+              )) && <RunProgress live={live} />}
           </div>
           {sessionId !== undefined && (
             <form

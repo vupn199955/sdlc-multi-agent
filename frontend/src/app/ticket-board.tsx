@@ -1,10 +1,18 @@
 import { useEffect, useState } from "react";
 import {
+  type ActiveChat,
+  type Agent,
+  createCodingSession,
+  createRequirementsSession,
+  createTechnicalLeadSession,
   listRequirementsTasks,
   type RequirementsTaskSummary,
+  runTechnicalReview,
+  selectTechnicalLeadStory,
   type TicketType,
 } from "@/services/api";
 import { taskStatuses, ticketTypeLabels } from "./project-task-detail";
+import { workspaceLink } from "./workspace-navigation";
 
 const ticketTypePaths: Record<TicketType, string> = {
   story:
@@ -13,14 +21,74 @@ const ticketTypePaths: Record<TicketType, string> = {
   bug: "M5 5.5h6v4a3 3 0 0 1-6 0v-4Zm1.5 0V4a1.5 1.5 0 0 1 3 0v1.5M5 7 3 6M5 9H2.5M5.4 11l-2 2M11 7l2-1m-2 3h2.5m-2.9 2 2 2M8 8v4.5",
 };
 
+const actionLabels: Record<Agent, string> = {
+  coding: "Start coding chat",
+  requirements: "Update/review story",
+  technicalLead: "Start technical review",
+};
+
+function ticketActions(ticket: RequirementsTaskSummary): Agent[] {
+  if (ticket.status === "backlog" && ticket.ticket_type === "story")
+    return ["technicalLead", "requirements"];
+  if (
+    ticket.status === "todo" &&
+    (ticket.ticket_type === "task" || ticket.ticket_type === "bug")
+  )
+    return ["coding"];
+  return [];
+}
+
 type BoardState =
   | { status: "loading" }
   | { status: "loaded"; tickets: RequirementsTaskSummary[] }
   | { status: "error"; message: string };
 
-export function TicketBoard({ projectId }: { projectId: number }) {
+export function TicketBoard({
+  projectId,
+  runs,
+}: {
+  projectId: number;
+  runs: ActiveChat[];
+}) {
   const [board, setBoard] = useState<BoardState>({ status: "loading" });
   const loading = board.status === "loading";
+
+  const [creating, setCreating] = useState<{
+    ticketId: number;
+    agent: Agent;
+  }>();
+  const [createError, setCreateError] = useState("");
+  async function startChat(ticketId: number, agent: Agent) {
+    const origin = window.location.hash;
+    setCreating({ ticketId, agent });
+    setCreateError("");
+    try {
+      let sessionId: number;
+      if (agent === "technicalLead") {
+        const session = await createTechnicalLeadSession(projectId);
+        sessionId = session.id;
+        await selectTechnicalLeadStory(projectId, sessionId, ticketId);
+        await runTechnicalReview(projectId, sessionId);
+      } else if (agent === "requirements") {
+        sessionId = (await createRequirementsSession(projectId)).id;
+      } else {
+        sessionId = (await createCodingSession(projectId, ticketId)).id;
+      }
+      if (window.location.hash === origin)
+        window.location.hash = workspaceLink(
+          projectId,
+          agent,
+          sessionId,
+          ticketId,
+        );
+    } catch (reason) {
+      setCreateError(
+        reason instanceof Error ? reason.message : "Could not open chat.",
+      );
+    } finally {
+      setCreating(undefined);
+    }
+  }
 
   useEffect(() => {
     if (!loading) return;
@@ -42,6 +110,11 @@ export function TicketBoard({ projectId }: { projectId: number }) {
       <h3 id="ticket-board-heading" className="text-base font-semibold">
         Ticket board
       </h3>
+      {createError && (
+        <p role="alert" className="agent-error">
+          {createError}
+        </p>
+      )}
       {board.status === "loading" && (
         <p role="status" className="text-sm text-stone-600 dark:text-stone-400">
           Loading tickets…
@@ -114,10 +187,44 @@ export function TicketBoard({ projectId }: { projectId: number }) {
                               <path d={ticketTypePaths[ticket.ticket_type]} />
                             </svg>
                             <span>#{ticket.id}</span>
+                            {ticket.parent_task_id != null && (
+                              <span>Parent #{ticket.parent_task_id}</span>
+                            )}
                           </span>
                           <span className="text-sm font-medium wrap-anywhere">
                             {ticket.title}
                           </span>
+                          {Array.from(
+                            new Set(
+                              runs
+                                .filter((run) => run.ticket_id === ticket.id)
+                                .map((run) => run.agent),
+                            ),
+                          ).map((agent) => (
+                            <span className="text-xs font-medium" key={agent}>
+                              {
+                                {
+                                  coding: "Coding Agent",
+                                  requirements: "Requirements Agent",
+                                  technicalLead: "Technical Lead Agent",
+                                }[agent]
+                              }
+                            </span>
+                          ))}
+                          {ticketActions(ticket).map((agent) => (
+                            <button
+                              key={agent}
+                              type="button"
+                              className="workflow-link justify-self-start text-xs"
+                              disabled={creating !== undefined}
+                              onClick={() => startChat(ticket.id, agent)}
+                            >
+                              {creating?.ticketId === ticket.id &&
+                              creating.agent === agent
+                                ? "Opening…"
+                                : actionLabels[agent]}
+                            </button>
+                          ))}
                         </li>
                       ))}
                     </ul>

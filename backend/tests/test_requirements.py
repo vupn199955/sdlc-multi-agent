@@ -16,6 +16,7 @@ from openai_codex.models import ItemCompletedNotification
 from openai_codex.types import TurnCompletedNotification, TurnStatus
 from sqlalchemy import create_engine, delete, insert
 
+from run_helpers import await_run
 from main import app
 from projects import repository as projects
 from requirements import repository as tasks
@@ -137,8 +138,9 @@ class RequirementsWorkspaceTests(unittest.TestCase):
         result = self.client.post(
             f"{session or self.session}/messages", json={"message": f"Draft {name}", "selected_task_id": task_id},
         )
-        self.assertEqual(result.status_code, 200, result.text)
-        return result.json()["turns"][-1]
+        url = session or self.session
+        self.assertEqual(await_run(self.client, url, result)["status"], "completed")
+        return self.client.get(url).json()["turns"][-1]
 
     def apply(self, turn, *, session=None):
         return self.client.post(f"{session or self.session}/proposals/{turn['id']}/apply")
@@ -240,7 +242,7 @@ class RequirementsWorkspaceTests(unittest.TestCase):
         proposal = self.send()
         self.next_reply = "invalid output"
         bad = self.client.post(f"{self.session}/messages", json={"message": "Try another idea"})
-        self.assertEqual(bad.status_code, 502)
+        self.assertEqual(await_run(self.client, self.session, bad)["status"], "failed")
         history = self.client.get(self.session).json()["turns"]
         self.assertIn("invalid draft", history[-1]["error"])
         self.assertEqual(history[0]["proposal"]["state"], "pending")

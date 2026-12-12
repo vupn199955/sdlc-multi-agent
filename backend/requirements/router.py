@@ -1,5 +1,7 @@
 from fastapi import APIRouter, Depends
 
+from agent_runs.models import Run
+from agent_runs.service import submit
 from browser_origin import check_browser_origin
 
 from . import service
@@ -24,9 +26,9 @@ def get_session(project_id: int, session_id: int) -> Chat:
     return service.get_session(project_id, session_id)
 
 
-@router.post("/requirements-sessions/{session_id}/messages", dependencies=write_dependencies)
-def send_message(project_id: int, session_id: int, payload: MessageInput) -> Chat:
-    return service.send_message(project_id, session_id, payload)
+@router.post("/requirements-sessions/{session_id}/messages", status_code=202, dependencies=write_dependencies)
+def send_message(project_id: int, session_id: int, payload: MessageInput) -> Run:
+    return submit(project_id, "requirements", session_id, payload.request_id, "message", payload.message, payload.selected_task_id)
 
 
 @router.post("/requirements-sessions/{session_id}/proposals/{turn_id}/apply", dependencies=write_dependencies)

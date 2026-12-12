@@ -7,6 +7,8 @@ from openai_codex.client import CodexClient
 from openai_codex.models import ItemCompletedNotification
 from openai_codex.types import Turn, TurnCompletedNotification, TurnStatus
 
+from agent_runs.progress import ReplyStream
+
 logger = logging.getLogger(__name__)
 
 CODEX_BLOCKED_ENV_KEYS = {
@@ -71,8 +73,10 @@ def open_read_only_thread(codex: Codex, cwd: str, thread_id: str | None, instruc
 def completed_turn_text(turn: TurnHandle) -> tuple[bool, str | None]:
     final_text = None
     fallback_text = None
+    stream = ReplyStream()
     for event in turn.stream():
         payload = event.payload
+        stream.observe(payload, turn.id)
         if isinstance(payload, ItemCompletedNotification) and payload.turn_id == turn.id:
             item = payload.item.root
             if item.type == "agentMessage" and item.text:

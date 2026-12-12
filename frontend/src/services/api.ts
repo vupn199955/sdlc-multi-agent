@@ -10,6 +10,7 @@ export type CodingSession = {
   id: number;
   title: string;
   created_at: string;
+  ticket_id: number | null;
   task_branch: string | null;
   delivery_status: string;
   delivery_message: string | null;
@@ -25,6 +26,7 @@ export type ChatMessage = {
 };
 
 export type CodingChat = {
+  latest_run: AgentRun | null;
   session: CodingSession;
   messages: ChatMessage[];
 };
@@ -138,8 +140,15 @@ export function listCodingSessions(
   return request(sessionsPath(projectId), { signal });
 }
 
-export function createCodingSession(projectId: number): Promise<CodingSession> {
-  return request(sessionsPath(projectId), { method: "POST" });
+export function createCodingSession(
+  projectId: number,
+  ticketId?: number,
+): Promise<CodingSession> {
+  return request(sessionsPath(projectId), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ticket_id: ticketId }),
+  });
 }
 
 export function getCodingSession(
@@ -150,25 +159,72 @@ export function getCodingSession(
   return request(`${sessionsPath(projectId)}/${sessionId}`, { signal });
 }
 
+export type Agent = "coding" | "requirements" | "technicalLead";
+export type RunStatus =
+  | "queued"
+  | "running"
+  | "publishing"
+  | "completed"
+  | "failed"
+  | "interrupted";
+export type AgentRun = {
+  id: number;
+  agent: Agent;
+  session_id: number;
+  operation: "message" | "review" | "publish";
+  message: string;
+  ticket_id: number | null;
+  turn_id: number | null;
+  status: RunStatus;
+  error: string | null;
+};
+
+export function activeStatus(status?: RunStatus) {
+  return status === "queued" || status === "running" || status === "publishing";
+}
+
+export type ActiveChat = Pick<
+  AgentRun,
+  "id" | "agent" | "session_id" | "ticket_id" | "status"
+>;
+
+export function projectActivity(projectId: number, signal: AbortSignal) {
+  return request<ActiveChat[]>(`/projects/${projectId}/activity`, { signal });
+}
+
+export function runEvents(projectId: number, runId: number, after: number) {
+  const url = apiEndpoint(`/projects/${projectId}/runs/${runId}/events`);
+  if (after) url.searchParams.set("after", String(after));
+  return new EventSource(url);
+}
+
+async function submitRun(path: string, payload: Record<string, unknown> = {}) {
+  const key = `agent-submission:${path}`;
+  const body = JSON.stringify(payload);
+  const pending = JSON.parse(sessionStorage.getItem(key) ?? "null");
+  const id: string = pending?.body === body ? pending.id : crypto.randomUUID();
+  sessionStorage.setItem(key, JSON.stringify({ body, id }));
+  const run = await request<AgentRun>(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...payload, request_id: id }),
+  });
+  sessionStorage.removeItem(key);
+  return run;
+}
+
 export function sendCodingMessage(
   projectId: number,
   sessionId: number,
   message: string,
-): Promise<CodingChat> {
-  return request(`${sessionsPath(projectId)}/${sessionId}/messages`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ message }),
+) {
+  return submitRun(`${sessionsPath(projectId)}/${sessionId}/messages`, {
+    message,
   });
 }
 
-export function retryCodingPublish(
-  projectId: number,
-  sessionId: number,
-): Promise<CodingSession> {
-  return request(`${sessionsPath(projectId)}/${sessionId}/retry-publishing`, {
-    method: "POST",
-  });
+export function retryCodingPublish(projectId: number, sessionId: number) {
+  return submitRun(`${sessionsPath(projectId)}/${sessionId}/retry-publishing`);
 }
 
 export type RequirementsSession = {
@@ -225,6 +281,7 @@ export type RequirementsProposal = {
 };
 
 export type RequirementsChat = {
+  latest_run: AgentRun | null;
   session: RequirementsSession;
   turns: {
     id: number;
@@ -275,13 +332,9 @@ export function sendRequirementsMessage(
   message: string,
   taskId?: number,
 ) {
-  return request<RequirementsChat>(
+  return submitRun(
     `${requirementsSessionsPath(projectId)}/${sessionId}/messages`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message, selected_task_id: taskId }),
-    },
+    { message, selected_task_id: taskId },
   );
 }
 
@@ -351,6 +404,7 @@ export type TechnicalReview = {
 };
 
 export type TechnicalLeadChat = {
+  latest_run: AgentRun | null;
   session: TechnicalLeadSession;
   story: RequirementsTask | null;
   turns: {
@@ -412,21 +466,13 @@ export function sendTechnicalLeadMessage(
   sessionId: number,
   message: string,
 ) {
-  return request<TechnicalLeadChat>(
-    `${technicalLeadPath(projectId)}/${sessionId}/messages`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message }),
-    },
-  );
+  return submitRun(`${technicalLeadPath(projectId)}/${sessionId}/messages`, {
+    message,
+  });
 }
 
 export function runTechnicalReview(projectId: number, sessionId: number) {
-  return request<TechnicalLeadChat>(
-    `${technicalLeadPath(projectId)}/${sessionId}/reviews`,
-    { method: "POST" },
-  );
+  return submitRun(`${technicalLeadPath(projectId)}/${sessionId}/reviews`, {});
 }
 
 export function applyTechnicalReview(

@@ -1,32 +1,42 @@
 "use client";
 
-import { type SubmitEvent, useEffect, useRef, useState } from "react";
 import {
+  type SubmitEvent,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
+import {
+  type AgentRun,
   type ChatMessage,
   type CodingSession,
   createCodingSession,
   getCodingSession,
+  getRequirementsTask,
   listCodingSessions,
   type Project,
   retryCodingPublish,
   sendCodingMessage,
 } from "@/services/api";
+import { RunProgress, useChatRun } from "./chat-run";
 import { LaneLink, WorkflowBoard } from "./workflow-board";
+import { rememberSession } from "./workspace-navigation";
 import { WorkspacePane } from "./workspace-pane";
 
 type WorkspaceProps = {
   project: Project;
-  running: boolean;
-  onRunningChange: (running: boolean) => void;
+  initialSessionId?: number;
 };
 
 export function ProjectWorkspace({
   project,
-  running,
-  onRunningChange,
+  initialSessionId,
 }: WorkspaceProps) {
   const [sessions, setSessions] = useState<CodingSession[]>([]);
-  const [sessionId, setSessionId] = useState<number>();
+  const [sessionId, setSessionId] = useState<number | undefined>(
+    initialSessionId,
+  );
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
@@ -39,7 +49,7 @@ export function ProjectWorkspace({
       .then((saved) => {
         if (!controller.signal.aborted) {
           setSessions(saved);
-          setSessionId(saved[0]?.id);
+          setSessionId((id) => id ?? saved[0]?.id);
         }
       })
       .catch((reason: Error) => {
@@ -50,6 +60,10 @@ export function ProjectWorkspace({
       });
     return () => controller.abort();
   }, [project.id, loading]);
+
+  useEffect(() => {
+    if (sessionId) rememberSession(project.id, "coding", sessionId);
+  }, [project.id, sessionId]);
 
   async function newSession() {
     setCreating(true);
@@ -82,7 +96,7 @@ export function ProjectWorkspace({
           <button
             type="button"
             className="agent-secondary"
-            disabled={loading || creating || running}
+            disabled={loading || creating}
             onClick={newSession}
           >
             {creating ? "Creating…" : "+ New session"}
@@ -103,7 +117,7 @@ export function ProjectWorkspace({
                   type="button"
                   title={session.title}
                   aria-pressed={sessionId === session.id}
-                  disabled={creating || running}
+                  disabled={creating}
                   className="w-full truncate rounded-lg px-3 py-2 text-left text-sm hover:bg-stone-200/60 aria-pressed:bg-emerald-100 aria-pressed:font-semibold aria-pressed:text-emerald-950 dark:hover:bg-stone-800 dark:aria-pressed:bg-emerald-950 dark:aria-pressed:text-emerald-100"
                   onClick={() => setSessionId(session.id)}
                 >
@@ -121,7 +135,7 @@ export function ProjectWorkspace({
             <button
               type="button"
               className="agent-secondary"
-              disabled={running || creating}
+              disabled={creating}
               onClick={() => {
                 setError("");
                 setLoading(true);
@@ -148,8 +162,6 @@ export function ProjectWorkspace({
             projectId={project.id}
             sessionId={sessionId}
             savedSession={sessions.find((session) => session.id === sessionId)}
-            running={running}
-            onRunningChange={onRunningChange}
             onSessionUpdate={(updated) =>
               setSessions((current) =>
                 current.map((session) =>
@@ -169,16 +181,12 @@ function Chat({
   projectId,
   sessionId,
   savedSession,
-  running,
-  onRunningChange,
   onSessionUpdate,
 }: {
   projectName: string;
   projectId: number;
   sessionId?: number;
   savedSession: CodingSession | undefined;
-  running: boolean;
-  onRunningChange: (running: boolean) => void;
   onSessionUpdate: (session: CodingSession) => void;
 }) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -189,19 +197,51 @@ function Chat({
   const [sendError, setSendError] = useState("");
   const [publishError, setPublishError] = useState("");
   const [publishing, setPublishing] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [savedRun, setSavedRun] = useState<AgentRun | null>(null);
+  const [chatVersion, setChatVersion] = useState(0);
+  const live = useChatRun(projectId, sessionId, savedRun, () =>
+    setChatVersion((v) => v + 1),
+  );
+  const running = submitting || publishing || live.active;
+  const initialized = useRef(false);
+  const onUpdate = useEffectEvent(onSessionUpdate);
   const log = useRef<HTMLDivElement>(null);
   const canRetry = session?.can_retry_publishing === true;
   const readOnly = session?.read_only === true;
   const composerDisabled = loading || Boolean(loadError) || canRetry || running;
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Reload when the run finishes or the user retries.
   useEffect(() => {
-    if (!loading || sessionId === undefined) return;
+    if (sessionId === undefined) return;
     const controller = new AbortController();
     getCodingSession(projectId, sessionId, controller.signal)
-      .then((chat) => {
+      .then(async (chat) => {
         if (!controller.signal.aborted) {
+          setLoadError("");
           setMessages(chat.messages);
           setSession(chat.session);
+          onUpdate(chat.session);
+          setSavedRun(chat.latest_run);
+          if (
+            !initialized.current &&
+            chat.session.ticket_id &&
+            !chat.latest_run &&
+            !chat.messages.length
+          ) {
+            const ticket = await getRequirementsTask(
+              projectId,
+              chat.session.ticket_id,
+              controller.signal,
+            );
+            if (controller.signal.aborted) return;
+            const parent = ticket.parent_task_id
+              ? `Parent story #${ticket.parent_task_id}\n\n`
+              : "";
+            const brief = `# ${ticket.title}\n\n${parent}${ticket.body_markdown}`;
+            setDraft(brief);
+          }
+          initialized.current = true;
         }
       })
       .catch((reason: Error) => {
@@ -211,7 +251,7 @@ function Chat({
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [projectId, sessionId, loading]);
+  }, [projectId, sessionId, chatVersion]);
 
   useEffect(() => {
     if ((messages.length > 0 || running) && log.current) {
@@ -225,14 +265,12 @@ function Chat({
     if (sessionId === undefined || !message || composerDisabled || readOnly)
       return;
 
-    onRunningChange(true);
+    setSubmitting(true);
     setSendError("");
     try {
       const chat = await sendCodingMessage(projectId, sessionId, message);
-      setMessages(chat.messages);
-      setSession(chat.session);
-      onSessionUpdate(chat.session);
-      if (!chat.session.read_only) setDraft("");
+      live.follow(chat);
+      setDraft("");
     } catch (reason) {
       setSendError(
         reason instanceof Error
@@ -240,21 +278,20 @@ function Chat({
           : "Could not send the message.",
       );
       setLoadError("");
-      setLoading(true);
+      setChatVersion((v) => v + 1);
     } finally {
-      onRunningChange(false);
+      setSubmitting(false);
     }
   }
 
   async function retryPublishing() {
     if (sessionId === undefined || running || !canRetry) return;
     setPublishing(true);
-    onRunningChange(true);
+    setSubmitting(true);
     setPublishError("");
     try {
       const updated = await retryCodingPublish(projectId, sessionId);
-      setSession(updated);
-      onSessionUpdate(updated);
+      live.follow(updated);
     } catch (reason) {
       setPublishError(
         reason instanceof Error
@@ -263,7 +300,7 @@ function Chat({
       );
     } finally {
       setPublishing(false);
-      onRunningChange(false);
+      setSubmitting(false);
     }
   }
 
@@ -285,6 +322,14 @@ function Chat({
               </dt>
               <dd className="mt-1 font-mono text-xs">{projectName}</dd>
             </div>
+            {session.ticket_id && (
+              <div>
+                <dt className="text-xs text-stone-500 dark:text-stone-400">
+                  Linked ticket
+                </dt>
+                <dd>#{session.ticket_id}</dd>
+              </div>
+            )}
             {session.task_branch && (
               <div>
                 <dt className="text-xs text-stone-500 dark:text-stone-400">
@@ -305,10 +350,12 @@ function Chat({
         session ? (
           <div className="workflow-card">
             <p className="workflow-state" data-state={session.delivery_status}>
-              {session.delivery_status?.replaceAll("_", " ") ||
-                "Awaiting delivery"}
+              {(live.active
+                ? (live.preview?.status ?? live.run?.status)
+                : session.delivery_status
+              )?.replaceAll("_", " ") || "Awaiting delivery"}
             </p>
-            {session.delivery_message && (
+            {!live.active && session.delivery_message && (
               <p role="status">{session.delivery_message}</p>
             )}
             {session.pr_url && (
@@ -378,6 +425,7 @@ function Chat({
                   className="agent-secondary"
                   onClick={() => {
                     setLoading(true);
+                    setChatVersion((v) => v + 1);
                     setLoadError("");
                   }}
                 >
@@ -400,19 +448,7 @@ function Chat({
             {messages.map((message) => (
               <ChatBubble key={message.id} message={message} />
             ))}
-            {running && !publishing && (
-              <>
-                <ChatBubble
-                  message={{ id: "pending", role: "user", text: draft.trim() }}
-                />
-                <p
-                  role="status"
-                  className="text-sm text-stone-500 dark:text-stone-400"
-                >
-                  Codex is working…
-                </p>
-              </>
-            )}
+            <RunProgress live={live} />
           </div>
           {sendError && (
             <p role="alert" className="agent-error mx-5 my-3">
@@ -443,7 +479,7 @@ function Chat({
                   placeholder="Describe what you want to implement…"
                   value={draft}
                   onChange={(event) => setDraft(event.target.value)}
-                  maxLength={12000}
+                  maxLength={session?.ticket_id ? 50000 : 12000}
                   rows={2}
                   required
                   disabled={composerDisabled}

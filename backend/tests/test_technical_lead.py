@@ -16,6 +16,7 @@ from openai_codex.models import ItemCompletedNotification
 from openai_codex.types import TurnCompletedNotification, TurnStatus
 from sqlalchemy import create_engine, delete, insert
 
+from run_helpers import await_run
 from main import app
 from projects import repository as projects
 from requirements import repository as tasks
@@ -108,8 +109,8 @@ class TechnicalLeadWorkspaceTests(unittest.TestCase):
     def review(self, session, *layers, outcome="ready", comment="Use the existing search flow."):
         self.output = review_output(*layers, outcome=outcome, comment=comment)
         result = self.client.post(f"{session}/reviews")
-        self.assertEqual(result.status_code, 200, result.text)
-        return result.json()["turns"][-1]
+        self.assertEqual(await_run(self.client, session, result)["status"], "completed")
+        return self.client.get(session).json()["turns"][-1]
 
     def apply(self, session, turn):
         return self.client.post(f"{session}/reviews/{turn['id']}/apply")
@@ -202,7 +203,8 @@ class TechnicalLeadWorkspaceTests(unittest.TestCase):
         self.assertEqual(self.select_story(session, self.story).status_code, 200)
         self.output = {"reply_markdown": "Search is handled in the repository.", "review": None}
         result = self.client.post(f"{session}/messages", json={"message": "Where does search run?"})
-        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(await_run(self.client, session, result)["status"], "completed")
+        result = self.client.get(session)
         self.assertFalse(self.contexts[-1]["review_requested"])
         self.assertEqual(self.contexts[-1]["story"]["id"], self.story)
         self.assertIsNone(result.json()["turns"][-1]["review"])
@@ -270,7 +272,7 @@ class TechnicalLeadWorkspaceTests(unittest.TestCase):
         self.assertEqual(self.client.post(f"{wrong_url}/reviews").status_code, 404)
         self.assertEqual(self.client.post(f"{session}/reviews", headers={"Origin": "https://example.net"}).status_code, 403)
         self.output = "invalid JSON"
-        self.assertEqual(self.client.post(f"{session}/reviews").status_code, 502)
+        self.assertEqual(await_run(self.client, session, self.client.post(f"{session}/reviews"))["status"], "failed")
         self.assertIn("invalid technical review", self.client.get(session).json()["turns"][-1]["error"])
         valid = self.review(session, "frontend")
         other_session = self.new_session(self.story)

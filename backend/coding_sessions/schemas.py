@@ -1,6 +1,7 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
+from agent_runs.models import Run, RunRequest
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from .constants import NO_UNIT_TESTS
@@ -10,6 +11,7 @@ class SessionResponse(BaseModel):
     id: int
     title: str
     created_at: datetime
+    ticket_id: int | None = None
     task_branch: str | None
     delivery_status: str
     delivery_message: str | None
@@ -55,9 +57,14 @@ class ChatMessage(BaseModel):
 
 
 class ChatResponse(BaseModel):
+    latest_run: Run | None = None
     session: SessionResponse
     messages: list[ChatMessage]
 
 
-class ChatInput(BaseModel):
-    message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=12000)]
+class ChatInput(RunRequest):
+    message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50000)]
+
+
+class SessionInput(BaseModel):
+    ticket_id: int | None = None

@@ -1,5 +1,7 @@
 from fastapi import HTTPException
 
+from agent_runs.models import ACTIVE, Run
+from agent_runs.repository import latest
 from database import session_operation
 from projects.service import find_project, local_checkout
 from requirements import repository as tasks
@@ -41,7 +43,14 @@ def create_session(project_id: int) -> Session:
 
 def get_session(project_id: int, session_id: int) -> Chat:
     with repo.connection() as conn:
-        return load_chat(conn, repo.find_session(conn, project_id, session_id))
+        session = repo.find_session(conn, project_id, session_id)
+        run = latest(conn, project_id, session_id)
+        chat = load_chat(conn, session)
+        if run:
+            chat.latest_run = Run.model_validate(run)
+            if run["status"] in ACTIVE:
+                chat.turns = [turn for turn in chat.turns if turn.id != run["turn_id"]]
+        return chat
 
 
 def select_story(project_id: int, session_id: int, story_id: int) -> Chat:
@@ -57,35 +66,21 @@ def select_story(project_id: int, session_id: int, story_id: int) -> Chat:
         return load_chat(conn, session)
 
 
-def send_message(project_id: int, session_id: int, message: str, *, review_requested: bool = False) -> Chat:
-    with repo.connection() as conn:
-        repo.find_session(conn, project_id, session_id)
-
+def execute_turn(project_id, session_id, turn_id, message, context, *, review_requested):
     with session_operation(session_id) as conn:
-        # Hold the session row until the first turn binds its story selection.
-        session = repo.find_session(conn, project_id, session_id, lock=True)
-        story_id = session["story_id"]
-        if story_id is None:
-            raise HTTPException(409, "Load a story before starting the discussion or review.")
+        session = repo.find_session(conn, project_id, session_id)
         cwd = local_checkout(find_project(conn, project_id)["clone_path"])
-        story = Task.model_validate(tasks.find_task(conn, project_id, story_id))
-        children = [Task.model_validate(row) for row in tasks.list_children(conn, project_id, story_id)]
-        turn_id = repo.begin_turn(conn, session_id, message, story.revision)
+        story = Task.model_validate(context["story"])
+        children = [Task.model_validate(child) for child in context["children"]]
         conn.commit()
+        with codex_client.codex_client(cwd) as codex:
+            thread = codex_client.open_thread(codex, cwd, session["thread_id"])
+            if session["thread_id"] is None:
+                repo.save_session(conn, session_id, thread_id=thread.id)
+                conn.commit()
+            reply = codex_client.run_turn(thread, message, story, children, review_requested=review_requested)
 
-        try:
-            with codex_client.codex_client(cwd) as codex:
-                thread = codex_client.open_thread(codex, cwd, session["thread_id"])
-                if session["thread_id"] is None:
-                    repo.save_session(conn, session_id, thread_id=thread.id)
-                    conn.commit()
-                reply = codex_client.run_turn(thread, message, story, children, review_requested=review_requested)
-        except HTTPException as error:
-            repo.save_turn(conn, turn_id, error=str(error.detail))
-            conn.commit()
-            raise
-
-        session = repo.find_session(conn, project_id, session_id, lock=True)
+        repo.find_session(conn, project_id, session_id, lock=True)
         if reply.review is not None:
             repo.supersede_reviews(conn, session_id)
         repo.save_turn(
@@ -93,7 +88,6 @@ def send_message(project_id: int, session_id: int, message: str, *, review_reque
             review=reply.review.model_dump(mode="json") if reply.review is not None else None,
         )
         conn.commit()
-        return load_chat(conn, session)
 
 
 def apply_review(project_id: int, session_id: int, turn_id: int) -> AppliedReview:

@@ -7,8 +7,8 @@ import type {
   TaskLayer,
   TaskStatus,
   TicketType,
-} from "@/services/api";
-import { TaskMarkdown } from "./task-markdown";
+} from "@/features/tickets/api";
+import { TaskMarkdown } from "@/shared/ui/task-markdown";
 
 export const taskStatuses: Record<TaskStatus, string> = {
   analyzing: "Analyzing",

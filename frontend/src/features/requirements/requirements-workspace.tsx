@@ -1,47 +1,19 @@
 "use client";
 
-import { type SubmitEvent, useEffect, useRef, useState } from "react";
-import {
-  applyRequirementsProposal,
-  createRequirementsSession,
-  getRequirementsChat,
-  getRequirementsTask,
-  listRequirementsSessions,
-  listRequirementsTasks,
-  type Project,
-  type RequirementsChat,
-  type RequirementsProposal,
-  type RequirementsSession,
-  type RequirementsTask,
-  type RequirementsTaskSummary,
-  sendRequirementsMessage,
-  type TaskStatus,
-  updateRequirementsStatus,
-} from "@/services/api";
-import { RunProgress, useChatRun } from "./chat-run";
+import type { Project } from "@/features/projects/api";
+import type { RequirementsProposal } from "@/features/requirements/api";
+import { RunProgress } from "@/features/runs/chat-run";
 import {
   TaskDetail,
   taskLayers,
   taskStatuses,
   ticketTypeLabels,
-} from "./project-task-detail";
-import { TaskMarkdown } from "./task-markdown";
-import { LaneLink, WorkflowBoard } from "./workflow-board";
-import { rememberSession } from "./workspace-navigation";
-import { WorkspacePane } from "./workspace-pane";
-
-function LoadError({ message, retry }: { message: string; retry: () => void }) {
-  return (
-    <div className="space-y-2 p-3">
-      <p className="agent-error" role="alert">
-        {message}
-      </p>
-      <button className="agent-secondary" type="button" onClick={retry}>
-        Reload
-      </button>
-    </div>
-  );
-}
+} from "@/features/tickets/project-task-detail";
+import { LoadError } from "@/shared/ui/load-error";
+import { TaskMarkdown } from "@/shared/ui/task-markdown";
+import { LaneLink, WorkflowBoard } from "@/shared/ui/workflow-board";
+import { WorkspacePane } from "@/shared/ui/workspace-pane";
+import { useRequirementsWorkspace } from "./use-requirements-workspace";
 
 export function RequirementsWorkspace({
   project,
@@ -52,235 +24,36 @@ export function RequirementsWorkspace({
   initialSessionId?: number;
   initialTaskId?: number;
 }) {
-  const projectId = project.id;
-  const [sessions, setSessions] = useState<RequirementsSession[]>();
-  const [sessionId, setSessionId] = useState<number | undefined>(
-    initialSessionId,
-  );
-  const [chat, setChat] = useState<RequirementsChat>();
-  const [sessionError, setSessionError] = useState("");
-  const [chatError, setChatError] = useState("");
-  const [sessionsVersion, setSessionsVersion] = useState(0);
-  const [chatVersion, setChatVersion] = useState(0);
-  const [tasks, setTasks] = useState<RequirementsTaskSummary[]>();
-  const [taskId, setTaskId] = useState<number | undefined>(initialTaskId);
-  const [task, setTask] = useState<RequirementsTask>();
-  const [tasksError, setTasksError] = useState("");
-  const [taskError, setTaskError] = useState("");
-  const [tasksVersion, setTasksVersion] = useState(0);
-  const [draft, setDraft] = useState("");
-  const [busy, setBusy] = useState<"create" | "send" | "apply" | "status">();
-  const [actionError, setActionError] = useState("");
-  const log = useRef<HTMLDivElement>(null);
-  const currentChat = chat?.session.id === sessionId ? chat : undefined;
-  const selectionSession = useRef<number | undefined>(
-    initialTaskId ? initialSessionId : undefined,
-  );
-  const selectedTask = task?.id === taskId ? task : undefined;
-
-  const live = useChatRun(
-    projectId,
+  const {
+    sessions,
     sessionId,
-    currentChat?.latest_run,
+    sessionError,
+    chatError,
+    tasks,
+    taskId,
+    tasksError,
+    taskError,
+    draft,
+    setDraft,
+    busy,
+    actionError,
+    log,
+    currentChat,
+    selectedTask,
+    live,
+    running,
+    selectSession,
+    selectTask,
     reloadChat,
-  );
-  const running = Boolean(busy) || live.active;
-
-  useEffect(() => {
-    if (sessionId)
-      rememberSession(projectId, "requirements", sessionId, taskId);
-  }, [projectId, sessionId, taskId]);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: A reload increments the request version.
-  useEffect(() => {
-    const controller = new AbortController();
-    listRequirementsSessions(projectId, controller.signal)
-      .then((saved) => {
-        if (controller.signal.aborted) return;
-        setSessions(saved);
-        setSessionId((current) => current ?? saved[0]?.id);
-      })
-      .catch((error: Error) => {
-        if (!controller.signal.aborted) setSessionError(error.message);
-      });
-    return () => controller.abort();
-  }, [projectId, sessionsVersion]);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: A reload increments the request version.
-  useEffect(() => {
-    if (sessionId === undefined) return;
-    const controller = new AbortController();
-    getRequirementsChat(projectId, sessionId, controller.signal)
-      .then((saved) => {
-        if (controller.signal.aborted) return;
-        setChat(saved);
-        if (selectionSession.current !== sessionId) {
-          selectionSession.current = sessionId;
-          setTaskId(saved.latest_run?.ticket_id ?? undefined);
-          setTaskError("");
-        }
-        setSessions((current) =>
-          current?.map((item) =>
-            item.id === saved.session.id ? saved.session : item,
-          ),
-        );
-      })
-      .catch((error: Error) => {
-        if (!controller.signal.aborted) setChatError(error.message);
-      });
-    return () => controller.abort();
-  }, [projectId, sessionId, chatVersion]);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: A reload increments the request version.
-  useEffect(() => {
-    const controller = new AbortController();
-    listRequirementsTasks(projectId, controller.signal)
-      .then((saved) => {
-        if (!controller.signal.aborted) setTasks(saved);
-      })
-      .catch((error: Error) => {
-        if (!controller.signal.aborted) setTasksError(error.message);
-      });
-    return () => controller.abort();
-  }, [projectId, tasksVersion]);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: A reload increments the request version.
-  useEffect(() => {
-    if (taskId === undefined) return;
-    const controller = new AbortController();
-    getRequirementsTask(projectId, taskId, controller.signal)
-      .then((saved) => {
-        if (!controller.signal.aborted) setTask(saved);
-      })
-      .catch((error: Error) => {
-        if (!controller.signal.aborted) setTaskError(error.message);
-      });
-    return () => controller.abort();
-  }, [projectId, taskId, tasksVersion]);
-
-  useEffect(() => {
-    if ((currentChat?.turns.length || busy === "send") && log.current) {
-      log.current.scrollTop = log.current.scrollHeight;
-    }
-  }, [currentChat?.turns.length, busy]);
-
-  function selectSession(id: number) {
-    if (id === sessionId) return;
-    setSessionId(id);
-    setTaskId(undefined);
-    setTaskError("");
-    setChatError("");
-    setActionError("");
-    setDraft("");
-  }
-
-  function selectTask(id?: number) {
-    setTaskId(id);
-    setTaskError("");
-  }
-
-  function reloadChat() {
-    setChatError("");
-    setChatVersion((current) => current + 1);
-  }
-
-  function reloadTasks() {
-    setTasksError("");
-    setTaskError("");
-    setTasksVersion((current) => current + 1);
-  }
-
-  async function runAction(
-    action: NonNullable<typeof busy>,
-    work: () => Promise<void>,
-  ) {
-    setBusy(action);
-    setActionError("");
-    try {
-      await work();
-    } catch (error) {
-      setActionError(
-        error instanceof Error
-          ? error.message
-          : "The request failed. Try again.",
-      );
-      if (action === "send" || action === "apply") reloadChat();
-      if (action === "status" || action === "apply") reloadTasks();
-    } finally {
-      setBusy(undefined);
-    }
-  }
-
-  function newSession() {
-    void runAction("create", async () => {
-      const created = await createRequirementsSession(projectId);
-      setSessions((current) => [created, ...(current ?? [])]);
-      selectSession(created.id);
-    });
-  }
-
-  function send(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const message = draft.trim();
-    if (
-      running ||
-      !currentChat ||
-      sessionId === undefined ||
-      !message ||
-      (taskId !== undefined && !selectedTask)
-    )
-      return;
-    void runAction("send", async () => {
-      const saved = await sendRequirementsMessage(
-        projectId,
-        sessionId,
-        message,
-        taskId,
-      );
-      live.follow(saved);
-      setDraft("");
-    });
-  }
-
-  function apply(turnId: number) {
-    if (sessionId === undefined || running) return;
-    void runAction("apply", async () => {
-      const saved = await applyRequirementsProposal(
-        projectId,
-        sessionId,
-        turnId,
-      );
-      selectTask(saved.id);
-      reloadTasks();
-      reloadChat();
-    });
-  }
-
-  function changeStatus(status: TaskStatus) {
-    if (!selectedTask || selectedTask.status === status || running) return;
-    void runAction("status", async () => {
-      const updated = await updateRequirementsStatus(
-        projectId,
-        selectedTask,
-        status,
-      );
-      setTask(updated);
-      setTasks((current) =>
-        current?.map((item) => (item.id === updated.id ? updated : item)),
-      );
-    });
-  }
-
-  const proposals = (currentChat?.turns ?? [])
-    .flatMap((turn) =>
-      turn.proposal ? [{ id: turn.id, proposal: turn.proposal }] : [],
-    )
-    .reverse();
-  const composerDisabled =
-    running ||
-    !currentChat ||
-    Boolean(chatError) ||
-    (taskId !== undefined && !selectedTask);
+    reloadTasks,
+    reloadSessions,
+    newSession,
+    send,
+    apply,
+    changeStatus,
+    proposals,
+    composerDisabled,
+  } = useRequirementsWorkspace(project.id, initialSessionId, initialTaskId);
 
   return (
     <>
@@ -302,13 +75,7 @@ export function RequirementsWorkspace({
           </button>
         </div>
         {sessionError && (
-          <LoadError
-            message={sessionError}
-            retry={() => {
-              setSessionError("");
-              setSessionsVersion((current) => current + 1);
-            }}
-          />
+          <LoadError message={sessionError} retry={reloadSessions} />
         )}
         {!sessions && !sessionError && (
           <p role="status" className="mt-3 text-sm">

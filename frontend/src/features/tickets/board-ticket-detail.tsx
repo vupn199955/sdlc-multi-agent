@@ -4,8 +4,8 @@ import {
   type RequirementsTask,
   type TaskStatus,
   updateRequirementsStatus,
-} from "@/services/api";
-import { TaskDetail } from "./project-task-detail";
+} from "@/features/tickets/api";
+import { TaskDetail } from "@/features/tickets/project-task-detail";
 
 type DetailState =
   | { status: "loading" }

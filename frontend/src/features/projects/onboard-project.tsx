@@ -1,5 +1,5 @@
 import { type SubmitEvent, useRef, useState } from "react";
-import { createProject, type Project } from "@/services/api";
+import { createProject, type Project } from "@/features/projects/api";
 
 export function OnboardProject({
   onProject,

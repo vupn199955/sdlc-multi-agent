@@ -1,88 +1,33 @@
 "use client";
 
-import {
-  type SubmitEvent,
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useState,
-} from "react";
-import {
-  type AgentRun,
-  type ChatMessage,
-  type CodingSession,
-  createCodingSession,
-  getCodingSession,
-  getRequirementsTask,
-  listCodingSessions,
-  type Project,
-  retryCodingPublish,
-  sendCodingMessage,
-} from "@/services/api";
-import { RunProgress, useChatRun } from "./chat-run";
-import { LaneLink, WorkflowBoard } from "./workflow-board";
-import { rememberSession } from "./workspace-navigation";
-import { WorkspacePane } from "./workspace-pane";
+import type { ChatMessage } from "@/features/coding/api";
+import type { Project } from "@/features/projects/api";
+import { RunProgress } from "@/features/runs/chat-run";
+import { LaneLink, WorkflowBoard } from "@/shared/ui/workflow-board";
+import { WorkspacePane } from "@/shared/ui/workspace-pane";
+import type { CodingChatInput } from "./use-coding-chat";
+import { useCodingChat } from "./use-coding-chat";
+import { useCodingSessions } from "./use-coding-sessions";
 
 type WorkspaceProps = {
   project: Project;
   initialSessionId?: number;
 };
 
-export function ProjectWorkspace({
-  project,
-  initialSessionId,
-}: WorkspaceProps) {
-  const [sessions, setSessions] = useState<CodingSession[]>([]);
-  const [sessionId, setSessionId] = useState<number | undefined>(
-    initialSessionId,
-  );
-  const [loading, setLoading] = useState(true);
-  const [creating, setCreating] = useState(false);
-  const [error, setError] = useState("");
+export function CodingWorkspace({ project, initialSessionId }: WorkspaceProps) {
+  const {
+    sessions,
+    updateSession,
+    sessionId,
+    setSessionId,
+    loading,
+    reloadSessions,
+    creating,
+    error,
+    newSession,
+  } = useCodingSessions(project.id, initialSessionId);
+
   const projectName = `${project.owner}/${project.name}`;
-
-  useEffect(() => {
-    if (!loading) return;
-    const controller = new AbortController();
-    listCodingSessions(project.id, controller.signal)
-      .then((saved) => {
-        if (!controller.signal.aborted) {
-          setSessions(saved);
-          setSessionId((id) => id ?? saved[0]?.id);
-        }
-      })
-      .catch((reason: Error) => {
-        if (!controller.signal.aborted) setError(reason.message);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-  }, [project.id, loading]);
-
-  useEffect(() => {
-    if (sessionId) rememberSession(project.id, "coding", sessionId);
-  }, [project.id, sessionId]);
-
-  async function newSession() {
-    setCreating(true);
-    setError("");
-    try {
-      const session = await createCodingSession(project.id);
-      setSessions((current) => [session, ...current]);
-      setSessionId(session.id);
-    } catch (reason) {
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : "Could not create a session.",
-      );
-    } finally {
-      setCreating(false);
-    }
-  }
-
   return (
     <>
       <section
@@ -136,10 +81,7 @@ export function ProjectWorkspace({
               type="button"
               className="agent-secondary"
               disabled={creating}
-              onClick={() => {
-                setError("");
-                setLoading(true);
-              }}
+              onClick={reloadSessions}
             >
               Reload sessions
             </button>
@@ -162,13 +104,7 @@ export function ProjectWorkspace({
             projectId={project.id}
             sessionId={sessionId}
             savedSession={sessions.find((session) => session.id === sessionId)}
-            onSessionUpdate={(updated) =>
-              setSessions((current) =>
-                current.map((session) =>
-                  session.id === updated.id ? updated : session,
-                ),
-              )
-            }
+            onSessionUpdate={updateSession}
           />
         )}
       </WorkspacePane>
@@ -178,132 +114,30 @@ export function ProjectWorkspace({
 
 function Chat({
   projectName,
-  projectId,
-  sessionId,
-  savedSession,
-  onSessionUpdate,
-}: {
-  projectName: string;
-  projectId: number;
-  sessionId?: number;
-  savedSession: CodingSession | undefined;
-  onSessionUpdate: (session: CodingSession) => void;
-}) {
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [session, setSession] = useState(savedSession);
-  const [draft, setDraft] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
-  const [sendError, setSendError] = useState("");
-  const [publishError, setPublishError] = useState("");
-  const [publishing, setPublishing] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [savedRun, setSavedRun] = useState<AgentRun | null>(null);
-  const [chatVersion, setChatVersion] = useState(0);
-  const live = useChatRun(projectId, sessionId, savedRun, () =>
-    setChatVersion((v) => v + 1),
-  );
-  const running = submitting || publishing || live.active;
-  const initialized = useRef(false);
-  const onUpdate = useEffectEvent(onSessionUpdate);
-  const log = useRef<HTMLDivElement>(null);
-  const canRetry = session?.can_retry_publishing === true;
-  const readOnly = session?.read_only === true;
-  const composerDisabled = loading || Boolean(loadError) || canRetry || running;
+  ...input
+}: CodingChatInput & { projectName: string }) {
+  const {
+    messages,
+    session,
+    draft,
+    setDraft,
+    loading,
+    loadError,
+    sendError,
+    publishError,
+    publishing,
+    live,
+    running,
+    log,
+    canRetry,
+    readOnly,
+    composerDisabled,
+    send,
+    reloadChat,
+    retryPublishing,
+  } = useCodingChat(input);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Reload when the run finishes or the user retries.
-  useEffect(() => {
-    if (sessionId === undefined) return;
-    const controller = new AbortController();
-    getCodingSession(projectId, sessionId, controller.signal)
-      .then(async (chat) => {
-        if (!controller.signal.aborted) {
-          setLoadError("");
-          setMessages(chat.messages);
-          setSession(chat.session);
-          onUpdate(chat.session);
-          setSavedRun(chat.latest_run);
-          if (
-            !initialized.current &&
-            chat.session.ticket_id &&
-            !chat.latest_run &&
-            !chat.messages.length
-          ) {
-            const ticket = await getRequirementsTask(
-              projectId,
-              chat.session.ticket_id,
-              controller.signal,
-            );
-            if (controller.signal.aborted) return;
-            const parent = ticket.parent_task_id
-              ? `Parent story #${ticket.parent_task_id}\n\n`
-              : "";
-            const brief = `# ${ticket.title}\n\n${parent}${ticket.body_markdown}`;
-            setDraft(brief);
-          }
-          initialized.current = true;
-        }
-      })
-      .catch((reason: Error) => {
-        if (!controller.signal.aborted) setLoadError(reason.message);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-  }, [projectId, sessionId, chatVersion]);
-
-  useEffect(() => {
-    if ((messages.length > 0 || running) && log.current) {
-      log.current.scrollTop = log.current.scrollHeight;
-    }
-  }, [messages.length, running]);
-
-  async function send(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const message = draft.trim();
-    if (sessionId === undefined || !message || composerDisabled || readOnly)
-      return;
-
-    setSubmitting(true);
-    setSendError("");
-    try {
-      const chat = await sendCodingMessage(projectId, sessionId, message);
-      live.follow(chat);
-      setDraft("");
-    } catch (reason) {
-      setSendError(
-        reason instanceof Error
-          ? reason.message
-          : "Could not send the message.",
-      );
-      setLoadError("");
-      setChatVersion((v) => v + 1);
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function retryPublishing() {
-    if (sessionId === undefined || running || !canRetry) return;
-    setPublishing(true);
-    setSubmitting(true);
-    setPublishError("");
-    try {
-      const updated = await retryCodingPublish(projectId, sessionId);
-      live.follow(updated);
-    } catch (reason) {
-      setPublishError(
-        reason instanceof Error
-          ? reason.message
-          : "Could not retry publishing.",
-      );
-    } finally {
-      setPublishing(false);
-      setSubmitting(false);
-    }
-  }
-
+  const { sessionId } = input;
   return (
     <WorkflowBoard
       contextLabel="Session"
@@ -423,11 +257,7 @@ function Chat({
                 <button
                   type="button"
                   className="agent-secondary"
-                  onClick={() => {
-                    setLoading(true);
-                    setChatVersion((v) => v + 1);
-                    setLoadError("");
-                  }}
+                  onClick={reloadChat}
                 >
                   Retry loading conversation
                 </button>

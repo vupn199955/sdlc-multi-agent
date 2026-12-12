@@ -4,8 +4,8 @@ import {
   activeStatus,
   type RunStatus,
   runEvents,
-} from "@/services/api";
-import { TaskMarkdown } from "./task-markdown";
+} from "@/features/runs/api";
+import { TaskMarkdown } from "@/shared/ui/task-markdown";
 
 type Preview = {
   id: number;

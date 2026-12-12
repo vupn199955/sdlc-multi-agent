@@ -1,19 +1,15 @@
 import { useEffect, useRef, useState } from "react";
+import type { ActiveChat, Agent } from "@/features/runs/api";
 import {
-  type ActiveChat,
-  type Agent,
-  createCodingSession,
-  createRequirementsSession,
-  createTechnicalLeadSession,
   listRequirementsTasks,
   type RequirementsTaskSummary,
-  runTechnicalReview,
-  selectTechnicalLeadStory,
   type TicketType,
-} from "@/services/api";
-import { BoardTicketDetail } from "./board-ticket-detail";
-import { taskStatuses, ticketTypeLabels } from "./project-task-detail";
-import { workspaceLink } from "./workspace-navigation";
+} from "@/features/tickets/api";
+import { BoardTicketDetail } from "@/features/tickets/board-ticket-detail";
+import {
+  taskStatuses,
+  ticketTypeLabels,
+} from "@/features/tickets/project-task-detail";
 
 const ticketTypePaths: Record<TicketType, string> = {
   story:
@@ -44,12 +40,20 @@ type BoardState =
   | { status: "loaded"; tickets: RequirementsTaskSummary[] }
   | { status: "error"; message: string };
 
+export type LaunchChat = (
+  projectId: number,
+  ticketId: number,
+  agent: Agent,
+) => Promise<void>;
+
 export function TicketBoard({
   projectId,
   runs,
+  onLaunch,
 }: {
   projectId: number;
   runs: ActiveChat[];
+  onLaunch: LaunchChat;
 }) {
   const [board, setBoard] = useState<BoardState>({ status: "loading" });
   const dialog = useRef<HTMLDialogElement>(null);
@@ -63,28 +67,10 @@ export function TicketBoard({
   }>();
   const [createError, setCreateError] = useState("");
   async function startChat(ticketId: number, agent: Agent) {
-    const origin = window.location.hash;
     setCreating({ ticketId, agent });
     setCreateError("");
     try {
-      let sessionId: number;
-      if (agent === "technicalLead") {
-        const session = await createTechnicalLeadSession(projectId);
-        sessionId = session.id;
-        await selectTechnicalLeadStory(projectId, sessionId, ticketId);
-        await runTechnicalReview(projectId, sessionId);
-      } else if (agent === "requirements") {
-        sessionId = (await createRequirementsSession(projectId)).id;
-      } else {
-        sessionId = (await createCodingSession(projectId, ticketId)).id;
-      }
-      if (window.location.hash === origin)
-        window.location.hash = workspaceLink(
-          projectId,
-          agent,
-          sessionId,
-          ticketId,
-        );
+      await onLaunch(projectId, ticketId, agent);
     } catch (reason) {
       setCreateError(
         reason instanceof Error ? reason.message : "Could not open chat.",

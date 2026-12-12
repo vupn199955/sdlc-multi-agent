@@ -23,7 +23,13 @@ bun dev
 
 Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Frontend structure
+
+The route in `src/app/page.tsx` renders the workspace shell. Use `src/workspace` for hash navigation and actions that coordinate multiple features, such as opening an agent chat from a ticket.
+
+Each directory in `src/features` owns its API functions and types. The coding, requirements, and technical-lead workspaces keep session state and actions in feature hooks. Reusable UI and session loading live in `src/shared`, and JSON requests use `src/lib/http.ts`.
+
+Run `npm test` for regression tests, `npm run lint` for static checks, and `npm run build` for the production build.
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 

@@ -1,4 +1,4 @@
-import type { Agent } from "@/services/api";
+import type { Agent } from "@/features/runs/api";
 
 export function workspaceLink(
   projectId: number,

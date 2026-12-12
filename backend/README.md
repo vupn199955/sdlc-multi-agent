@@ -61,12 +61,30 @@ Run `codex login` as the same local user that runs FastAPI. The Python SDK
 installs its own matching runtime and uses that user's Codex credentials.
 
 On the Coding Agent page, choose an onboarded project, select **New session**,
-and send a coding request. Codex runs in that project's clone with workspace
-write access. Keep the API bound to `127.0.0.1` for this local workflow.
+and send a coding request. The first message fetches the repository's default
+branch and creates a dedicated Git worktree and `codex/` branch under
+`.worktrees` inside the configured clone root. Follow-ups reuse that worktree.
+The backend serializes coding and publishing within each project. Keep the API
+bound to `127.0.0.1` for this local workflow.
 
-PostgreSQL remembers which sessions belong to each project. Codex stores the
-conversation under the backend user's Codex home. Select an existing session
-to reopen the conversation and continue from its previous turns.
+Apply `uv run alembic upgrade head` from `backend/` before starting the updated
+service. The backend user needs a Git author name and email, GitHub SSH write
+access, and the GitHub CLI authenticated with pull-request access to the
+onboarded repository. Run `gh auth status --hostname github.com` as that user to
+check the login. Codex works with workspace write permissions local to the task
+checkout. The backend runs the publish commands.
+
+Codex validates changes with focused unit tests. In mixed suites it selects
+unit-test classes or cases and skips integration, end-to-end, database-backed,
+and real-socket tests. The conversation and PR record when no unit tests apply.
+
+When Codex reports that the task is complete and no attempted unit tests failed,
+the backend commits the changes, pushes the task branch, and opens a
+ready-for-review pull request. The session shows the PR link and publishing
+status. Use **Retry publishing** to resume a failed delivery after fixing its
+cause. Follow-ups update the existing open PR. Start a new session for work
+after a PR is closed or merged. The app keeps worktrees and partial edits for
+follow-ups. Conversations created before worktree support are read-only.
 
 ## Project Structure
 

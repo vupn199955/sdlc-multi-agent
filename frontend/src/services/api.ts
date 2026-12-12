@@ -10,6 +10,12 @@ export type CodingSession = {
   id: number;
   title: string;
   created_at: string;
+  task_branch: string | null;
+  delivery_status: string;
+  delivery_message: string | null;
+  pr_url: string | null;
+  read_only: boolean;
+  can_retry_publishing: boolean;
 };
 
 export type ChatMessage = {
@@ -153,5 +159,14 @@ export function sendCodingMessage(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ message }),
+  });
+}
+
+export function retryCodingPublish(
+  projectId: number,
+  sessionId: number,
+): Promise<CodingSession> {
+  return request(`${sessionsPath(projectId)}/${sessionId}/retry-publishing`, {
+    method: "POST",
   });
 }

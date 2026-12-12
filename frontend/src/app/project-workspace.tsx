@@ -8,6 +8,7 @@ import {
   getCodingSession,
   listCodingSessions,
   type Project,
+  retryCodingPublish,
   sendCodingMessage,
 } from "@/services/api";
 
@@ -154,6 +155,7 @@ export function ProjectWorkspace({
             key={sessionId}
             projectId={project.id}
             sessionId={sessionId}
+            savedSession={sessions.find((session) => session.id === sessionId)}
             running={running}
             onRunningChange={onRunningChange}
             onSessionUpdate={(updated) =>
@@ -173,29 +175,39 @@ export function ProjectWorkspace({
 function Chat({
   projectId,
   sessionId,
+  savedSession,
   running,
   onRunningChange,
   onSessionUpdate,
 }: {
   projectId: number;
   sessionId: number;
+  savedSession: CodingSession | undefined;
   running: boolean;
   onRunningChange: (running: boolean) => void;
   onSessionUpdate: (session: CodingSession) => void;
 }) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [session, setSession] = useState(savedSession);
   const [draft, setDraft] = useState("");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [sendError, setSendError] = useState("");
+  const [publishing, setPublishing] = useState(false);
   const log = useRef<HTMLDivElement>(null);
+  const canRetry = session?.can_retry_publishing === true;
+  const readOnly = session?.read_only === true;
+  const composerDisabled = loading || Boolean(loadError) || canRetry || running;
 
   useEffect(() => {
     if (!loading) return;
     const controller = new AbortController();
     getCodingSession(projectId, sessionId, controller.signal)
       .then((chat) => {
-        if (!controller.signal.aborted) setMessages(chat.messages);
+        if (!controller.signal.aborted) {
+          setMessages(chat.messages);
+          setSession(chat.session);
+        }
       })
       .catch((reason: Error) => {
         if (!controller.signal.aborted) setLoadError(reason.message);
@@ -215,28 +227,86 @@ function Chat({
   async function send(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const message = draft.trim();
-    if (!message || loading || loadError || running) return;
+    if (!message || composerDisabled || readOnly) return;
 
     onRunningChange(true);
     setSendError("");
     try {
       const chat = await sendCodingMessage(projectId, sessionId, message);
       setMessages(chat.messages);
+      setSession(chat.session);
       onSessionUpdate(chat.session);
-      setDraft("");
+      if (!chat.session.read_only) setDraft("");
     } catch (reason) {
       setSendError(
         reason instanceof Error
           ? reason.message
           : "Could not send the message.",
       );
+      setLoadError("");
+      setLoading(true);
     } finally {
+      onRunningChange(false);
+    }
+  }
+
+  async function retryPublishing() {
+    if (running || !canRetry) return;
+    setPublishing(true);
+    onRunningChange(true);
+    setSendError("");
+    try {
+      const updated = await retryCodingPublish(projectId, sessionId);
+      setSession(updated);
+      onSessionUpdate(updated);
+    } catch (reason) {
+      setSendError(
+        reason instanceof Error
+          ? reason.message
+          : "Could not retry publishing.",
+      );
+    } finally {
+      setPublishing(false);
       onRunningChange(false);
     }
   }
 
   return (
     <>
+      {(session?.task_branch ||
+        session?.delivery_message ||
+        session?.pr_url) && (
+        <div className="space-y-2 border-b border-stone-200 px-5 py-3 text-sm dark:border-stone-800">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            {session.task_branch && (
+              <code className="wrap-anywhere">{session.task_branch}</code>
+            )}
+            {session.pr_url && (
+              <a
+                href={session.pr_url}
+                target="_blank"
+                rel="noreferrer"
+                className="font-semibold underline underline-offset-2"
+              >
+                View pull request
+              </a>
+            )}
+          </div>
+          {session.delivery_message && (
+            <p role="status">{session.delivery_message}</p>
+          )}
+          {canRetry && (
+            <button
+              type="button"
+              className="agent-secondary"
+              onClick={retryPublishing}
+              disabled={running}
+            >
+              {publishing ? "Publishing…" : "Retry publishing"}
+            </button>
+          )}
+        </div>
+      )}
       <div
         ref={log}
         role="log"
@@ -268,16 +338,20 @@ function Chat({
             </button>
           </div>
         )}
-        {!loading && !loadError && messages.length === 0 && !running && (
-          <div className="agent-empty flex-1">
-            <h3>What should Codex build?</h3>
-            <p>Describe the change you want to make in this repository.</p>
-          </div>
-        )}
+        {!loading &&
+          !loadError &&
+          messages.length === 0 &&
+          !running &&
+          !readOnly && (
+            <div className="agent-empty flex-1">
+              <h3>What should Codex build?</h3>
+              <p>Describe the change you want to make in this repository.</p>
+            </div>
+          )}
         {messages.map((message) => (
           <ChatBubble key={message.id} message={message} />
         ))}
-        {running && (
+        {running && !publishing && (
           <>
             <ChatBubble
               message={{ id: "pending", role: "user", text: draft.trim() }}
@@ -291,44 +365,45 @@ function Chat({
           </>
         )}
       </div>
-      <form
-        onSubmit={send}
-        aria-busy={running}
-        className="mt-auto border-t border-stone-200 px-5 py-4 dark:border-stone-800"
-      >
-        {sendError && (
-          <p role="alert" className="agent-error mb-3">
-            {sendError}
-          </p>
-        )}
-        <label
-          htmlFor="coding-prompt"
-          className="mb-2 block text-sm font-semibold"
+      {sendError && (
+        <p role="alert" className="agent-error mx-5 my-3">
+          {sendError}
+        </p>
+      )}
+      {!readOnly && (
+        <form
+          onSubmit={send}
+          aria-busy={running}
+          className="mt-auto border-t border-stone-200 px-5 py-4 dark:border-stone-800"
         >
-          Message Codex
-        </label>
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-          <textarea
-            id="coding-prompt"
-            className="agent-field min-h-20 resize-y"
-            placeholder="Describe what you want to implement…"
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            maxLength={12000}
-            rows={2}
-            required
-            readOnly={running}
-            disabled={loading || Boolean(loadError)}
-          />
-          <button
-            className="agent-primary shrink-0"
-            type="submit"
-            disabled={loading || Boolean(loadError) || running || !draft.trim()}
+          <label
+            htmlFor="coding-prompt"
+            className="mb-2 block text-sm font-semibold"
           >
-            {running ? "Working…" : "Send message"}
-          </button>
-        </div>
-      </form>
+            Message Codex
+          </label>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <textarea
+              id="coding-prompt"
+              className="agent-field min-h-20 resize-y"
+              placeholder="Describe what you want to implement…"
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              maxLength={12000}
+              rows={2}
+              required
+              disabled={composerDisabled}
+            />
+            <button
+              className="agent-primary shrink-0"
+              type="submit"
+              disabled={composerDisabled || !draft.trim()}
+            >
+              {running ? "Working…" : "Send message"}
+            </button>
+          </div>
+        </form>
+      )}
     </>
   );
 }

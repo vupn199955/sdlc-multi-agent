@@ -23,7 +23,7 @@ turns = table(
 @contextmanager
 def connection():
     try:
-        with database.project_engine().begin() as conn:
+        with database.get_engine().begin() as conn:
             yield conn
     except (RuntimeError, SQLAlchemyError) as error:
         logger.exception("Could not access the Technical Lead Agent database")

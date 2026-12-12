@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from agent_runs.models import Run, RunRequest
+from agent_runs.schemas import Run, RunRequest
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from .constants import NO_UNIT_TESTS

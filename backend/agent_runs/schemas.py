@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 
 Agent = Literal["coding", "requirements", "technicalLead"]
 Status = Literal["queued", "running", "publishing", "completed", "failed", "interrupted"]
-ACTIVE = ("queued", "running", "publishing")
+ACTIVE_RUN_STATUSES = ("queued", "running", "publishing")
 
 
 class RunRequest(BaseModel):

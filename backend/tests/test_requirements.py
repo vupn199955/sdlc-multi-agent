@@ -19,7 +19,7 @@ from sqlalchemy import create_engine, delete, insert
 from run_helpers import await_run
 from main import app
 from projects import repository as projects
-from requirements import repository as tasks
+from requirements import repository as requirements
 from requirements.schemas import AgentReply
 
 
@@ -51,7 +51,7 @@ class RequirementsWorkspaceTests(unittest.TestCase):
         self.addCleanup(self.engine.dispose)
         self.project_id = self.create_project()
         self.other_project_id = self.create_project()
-        self.enterContext(patch("database.project_engine", return_value=self.engine))
+        self.enterContext(patch("database.get_engine", return_value=self.engine))
         self.enterContext(patch("requirements.codex_client.codex_client", self.fake_codex))
         self.client = self.enterContext(TestClient(app))
         self.sessions = f"/projects/{self.project_id}/requirements-sessions"
@@ -191,7 +191,7 @@ class RequirementsWorkspaceTests(unittest.TestCase):
         def remove_proposed_type(turn):
             proposal = {key: turn["proposal"][key] for key in ("operation", "title", "body_markdown", "status")}
             with self.engine.begin() as conn:
-                tasks.save_turn(conn, turn["id"], proposal=proposal)
+                requirements.save_turn(conn, turn["id"], proposal=proposal)
 
         create = self.send()
         remove_proposed_type(create)
@@ -200,7 +200,7 @@ class RequirementsWorkspaceTests(unittest.TestCase):
         self.assertEqual(task["ticket_type"], "story")
         old_snapshot = {key: value for key, value in task.items() if key != "ticket_type"}
         with self.engine.begin() as conn:
-            tasks.save_turn(conn, create["id"], applied_task=old_snapshot)
+            requirements.save_turn(conn, create["id"], applied_task=old_snapshot)
         self.assertEqual(self.apply(create).json(), task)
 
         bug = self.apply(self.send(ticket_type="bug")).json()

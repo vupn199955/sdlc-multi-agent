@@ -7,6 +7,7 @@ from coding_sessions.router import router as coding_sessions_router
 from projects.router import router as projects_router
 from requirements.router import router as requirements_router
 from settings import cors_allowed_origins
+from tasks.router import router as tasks_router
 from technical_lead.router import router as technical_lead_router
 
 app = FastAPI(lifespan=lifespan)
@@ -21,6 +22,7 @@ app.include_router(agent_runs_router)
 app.include_router(projects_router)
 app.include_router(coding_sessions_router)
 app.include_router(requirements_router)
+app.include_router(tasks_router)
 app.include_router(technical_lead_router)
 
 

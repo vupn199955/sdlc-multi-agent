@@ -5,9 +5,10 @@ from openai_codex import Codex, TextInput, Thread
 from pydantic import ValidationError
 
 from codex_runtime import completed_turn_text, open_read_only_thread, read_only_client as codex_client
+from tasks.schemas import Task
 
 from .constants import TURN_INSTRUCTIONS
-from .schemas import AgentReply, Task
+from .schemas import AgentReply
 
 
 def open_thread(codex: Codex, cwd: str, thread_id: str | None) -> Thread:

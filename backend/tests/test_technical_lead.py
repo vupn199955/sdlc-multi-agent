@@ -19,7 +19,7 @@ from sqlalchemy import create_engine, delete, insert
 from run_helpers import await_run
 from main import app
 from projects import repository as projects
-from requirements import repository as tasks
+from tasks import repository as tasks
 from technical_lead import repository as reviews
 from technical_lead.schemas import AgentReply
 
@@ -66,7 +66,7 @@ class TechnicalLeadWorkspaceTests(unittest.TestCase):
         self.addCleanup(self.engine.dispose)
         self.project = self.create_project()
         self.other_project = self.create_project()
-        self.enterContext(patch("database.project_engine", return_value=self.engine))
+        self.enterContext(patch("database.get_engine", return_value=self.engine))
         self.enterContext(patch("technical_lead.codex_client.codex_client", self.fake_codex))
         self.client = self.enterContext(TestClient(app))
         self.sessions = f"/projects/{self.project}/technical-lead-sessions"

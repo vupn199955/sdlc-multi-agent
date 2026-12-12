@@ -109,7 +109,7 @@ def worker(stop, sweep):
     next_recovery = 0
     while not stop.is_set():
         try:
-            with database.project_engine().connect() as conn:
+            with database.get_engine().connect() as conn:
                 if sweep and monotonic() >= next_recovery:
                     recover(conn)
                     next_recovery = monotonic() + 5

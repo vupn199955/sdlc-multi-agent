@@ -1,7 +1,7 @@
 from fastapi import HTTPException
 from sqlalchemy import JSON, Uuid, column, insert, select, table, update
 
-from .models import ACTIVE, ActiveChat, Run
+from .schemas import ACTIVE_RUN_STATUSES, ActiveChat, Run
 
 runs = table("agent_runs", *(column(name) for name in (
     "id", "project_id", "agent", "session_id", "operation", "message", "ticket_id", "turn_id",
@@ -30,9 +30,16 @@ def append(conn, run_id, kind, value):
     conn.execute(insert(events).values(run_id=run_id, kind=kind, value=value))
 
 
+def list_events_after(conn, run_id: int, cursor: int, *, limit: int):
+    query = select(events).where(
+        events.c.run_id == run_id, events.c.id > cursor,
+    ).order_by(events.c.id).limit(limit)
+    return conn.execute(query).mappings().all()
+
+
 def change_status(conn, run_id, status, error=None):
     values = {"status": status, "error": error}
-    if status not in ACTIVE:
+    if status not in ACTIVE_RUN_STATUSES:
         values.update(context=None, prior_messages=None)
     conn.execute(update(runs).where(runs.c.id == run_id).values(**values))
     append(conn, run_id, "status", status)
@@ -41,6 +48,6 @@ def change_status(conn, run_id, status, error=None):
 def project_activity(conn, project_id):
     fields = [runs.c[name] for name in ActiveChat.model_fields]
     rows = conn.execute(select(*fields).where(
-        runs.c.project_id == project_id, runs.c.status.in_(ACTIVE),
+        runs.c.project_id == project_id, runs.c.status.in_(ACTIVE_RUN_STATUSES),
     ).order_by(runs.c.id)).mappings()
     return [ActiveChat.model_validate(row) for row in rows]

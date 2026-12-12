@@ -1,12 +1,15 @@
 from fastapi import HTTPException
 
-from agent_runs.models import ACTIVE, Run
+from agent_runs.schemas import ACTIVE_RUN_STATUSES, Run
 from agent_runs.repository import latest
 from database import session_operation
 from projects.service import find_project, local_checkout
+from tasks import repository as tasks
+from tasks.schemas import Task
+from tasks.service import task_detail
 
 from . import codex_client, repository as repo
-from .schemas import AgentReply, Chat, Proposal, Session, StatusInput, Task, TaskComment, TaskSummary, Turn
+from .schemas import AgentReply, Chat, Proposal, Session, Turn
 
 
 def load_chat(conn, session) -> Chat:
@@ -49,7 +52,7 @@ def get_session(project_id: int, session_id: int) -> Chat:
         chat = load_chat(conn, session)
         if run:
             chat.latest_run = Run.model_validate(run)
-            if run["status"] in ACTIVE:
+            if run["status"] in ACTIVE_RUN_STATUSES:
                 chat.turns = [turn for turn in chat.turns if turn.id != run["turn_id"]]
         return chat
 
@@ -91,31 +94,6 @@ def execute_turn(project_id, session_id, turn_id, message, context):
         conn.commit()
 
 
-def list_tasks(project_id: int) -> list[TaskSummary]:
-    with repo.connection() as conn:
-        find_project(conn, project_id)
-        return [TaskSummary.model_validate(row) for row in repo.list_tasks(conn, project_id)]
-
-
-def get_task(project_id: int, task_id: int) -> Task:
-    with repo.connection() as conn:
-        return task_detail(conn, repo.find_task(conn, project_id, task_id))
-
-
-def task_detail(conn, row) -> Task:
-    task = Task.model_validate(row)
-    if task.parent_task_id is None:
-        task.children = [TaskSummary.model_validate(child) for child in repo.list_children(conn, row["project_id"], task.id)]
-        task.comments = [TaskComment.model_validate(comment) for comment in repo.list_comments(conn, row["project_id"], task.id)]
-    return task
-
-
-def set_status(project_id: int, task_id: int, payload: StatusInput) -> Task:
-    with repo.connection() as conn:
-        row = repo.update_task(conn, project_id, task_id, payload.expected_revision, status=payload.status)
-        return task_detail(conn, row)
-
-
 def apply_proposal(project_id: int, session_id: int, turn_id: int) -> Task:
     with repo.connection() as conn:
         repo.find_session(conn, project_id, session_id, lock=True)
@@ -129,11 +107,11 @@ def apply_proposal(project_id: int, session_id: int, turn_id: int) -> Task:
         task_id = turn["target_task_id"]
         ticket_type = turn["proposal"].get("ticket_type")
         if task_id is None:
-            row = repo.create_task(conn, project_id, ticket_type=ticket_type or "story", **values)
+            row = tasks.create_task(conn, project_id, ticket_type=ticket_type or "story", **values)
         else:
             if ticket_type is not None:
                 values["ticket_type"] = ticket_type
-            row = repo.update_task(conn, project_id, task_id, turn["target_revision"], **values)
+            row = tasks.update_task(conn, project_id, task_id, turn["target_revision"], **values)
         saved = task_detail(conn, row)
         repo.save_turn(conn, turn_id, applied_task=saved.model_dump(mode="json"))
         return saved

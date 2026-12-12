@@ -1,12 +1,12 @@
 from fastapi import HTTPException
 
-from agent_runs.models import ACTIVE, Run
+from agent_runs.schemas import ACTIVE_RUN_STATUSES, Run
 from agent_runs.repository import latest
 from database import session_operation
 from projects.service import find_project, local_checkout
-from requirements import repository as tasks
-from requirements.schemas import Task, TaskComment, TaskSummary
-from requirements.service import task_detail
+from tasks import repository as tasks
+from tasks.schemas import Task, TaskComment, TaskSummary
+from tasks.service import task_detail
 
 from . import codex_client, repository as repo
 from .schemas import AppliedReview, Chat, Review, ReviewDraft, Session, Turn
@@ -48,7 +48,7 @@ def get_session(project_id: int, session_id: int) -> Chat:
         chat = load_chat(conn, session)
         if run:
             chat.latest_run = Run.model_validate(run)
-            if run["status"] in ACTIVE:
+            if run["status"] in ACTIVE_RUN_STATUSES:
                 chat.turns = [turn for turn in chat.turns if turn.id != run["turn_id"]]
         return chat
 

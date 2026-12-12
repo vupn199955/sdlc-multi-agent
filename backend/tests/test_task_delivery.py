@@ -20,7 +20,7 @@ from coding_sessions.task_git import TaskGitError, run_command
 from main import app
 from agent_runs.worker import recover, work_once
 from agent_runs.progress import report
-from requirements.repository import create_task
+from tasks.repository import create_task
 from coding_sessions import codex_client
 from projects.repository import projects
 from run_helpers import await_run
@@ -91,7 +91,7 @@ class TaskDeliveryTests(unittest.TestCase):
                     (1, "example", "project", str(self.remote), str(self.clone)),
                 )
         self.engine = engine
-        self.enterContext(patch("database.project_engine", return_value=engine))
+        self.enterContext(patch("database.get_engine", return_value=engine))
         self.enterContext(patch("coding_sessions.codex_client.codex_client", self.codex_client))
         self.enterContext(patch("codex_runtime.CodexClient", self.history_client))
         self.enterContext(patch("coding_sessions.task_git.run_command", self.run_task_command))

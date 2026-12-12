@@ -1,10 +1,10 @@
 from datetime import datetime
 from typing import Annotated, Literal, Self
 
-from agent_runs.models import Run, RunRequest
+from agent_runs.schemas import Run, RunRequest
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from requirements.schemas import Markdown, ReviewOutcome, Task, TaskComment, TaskLayer, TaskSummary, Title
+from tasks.schemas import Markdown, ReviewOutcome, Task, TaskComment, TaskLayer, TaskSummary, Title
 
 
 class TicketDraft(BaseModel):

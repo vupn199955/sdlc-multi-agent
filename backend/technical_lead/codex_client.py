@@ -5,7 +5,7 @@ from openai_codex import Codex, TextInput, Thread
 from pydantic import ValidationError
 
 from codex_runtime import completed_turn_text, open_read_only_thread, read_only_client as codex_client
-from requirements.schemas import Task
+from tasks.schemas import Task
 
 from .schemas import AgentReply
 

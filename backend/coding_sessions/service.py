@@ -4,12 +4,12 @@ from uuid import uuid4
 from fastapi import HTTPException
 from sqlalchemy.engine import RowMapping
 
-from agent_runs.models import ACTIVE, Run
+from agent_runs.schemas import ACTIVE_RUN_STATUSES, Run
 from agent_runs.repository import latest
 from agent_runs.progress import report as report_progress
 from database import session_operation
-from requirements.repository import find_task
 from projects.service import find_project, local_checkout
+from tasks.repository import find_task
 
 from . import codex_client
 from .constants import (
@@ -75,7 +75,7 @@ def get_session(project_id: int, session_id: int) -> ChatResponse:
         session = find_session(connection, project_id, session_id)
         project = find_project(connection, project_id)
         run = latest(connection, project_id, session_id, lock=True)
-        if run and run["prior_messages"] is not None and run["status"] in ACTIVE:
+        if run and run["prior_messages"] is not None and run["status"] in ACTIVE_RUN_STATUSES:
             chat = ChatResponse(session=session_response(session), messages=run["prior_messages"])
         else:
             # Hold a share lock through this read so setup cannot start the SDK

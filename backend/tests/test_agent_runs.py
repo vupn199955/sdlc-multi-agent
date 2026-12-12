@@ -44,7 +44,7 @@ class RecoveryTests(unittest.TestCase):
     def test_startup_interrupts_orphan_and_consumes_previously_queued_turn(self):
         engine = create_engine(os.environ["REQUIREMENTS_TEST_DSN"])
         self.addCleanup(engine.dispose)
-        self.enterContext(patch("database.project_engine", return_value=engine))
+        self.enterContext(patch("database.get_engine", return_value=engine))
         checkout = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         (checkout / ".git").mkdir()
         with engine.begin() as conn:

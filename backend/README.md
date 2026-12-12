@@ -142,8 +142,15 @@ PostgreSQL URL for a disposable database migrated to head and run
 - `coding_sessions/` handles project-scoped sessions. `codex_client.py` wraps the
   Codex SDK, `publishing.py` coordinates delivery, and `task_git.py` runs Git and
   GitHub commands.
-- `requirements/` handles Requirements Agent sessions, Markdown proposals, and project tasks.
+- `requirements/` handles Requirements Agent sessions, turns, and Markdown proposals. Applying
+  a proposal writes the task and records the result in the same transaction.
+- `tasks/` owns project tasks, child tickets, and review comments. Its router serves
+  the existing `/projects/{project_id}/requirements-tasks` endpoints. Agents use its
+  repository with their current database connection.
 - `technical_lead/` handles Technical Lead Agent sessions and review drafts.
+- `agent_runs/` handles the shared run queue. `service.py` accepts submissions,
+  `worker.py` executes runs and recovers interrupted work, and `router.py` streams
+  events in the order returned by `repository.py`.
 - `settings.py` loads environment configuration, `database.py` creates the
   shared SQLAlchemy engine, and `alembic/` contains the migrations.
 

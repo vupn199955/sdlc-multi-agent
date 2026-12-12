@@ -1,11 +1,12 @@
 from fastapi import APIRouter, Depends
 
-from agent_runs.models import Run
+from agent_runs.schemas import Run
 from agent_runs.service import submit
 from browser_origin import check_browser_origin
+from tasks.schemas import Task
 
 from . import service
-from .schemas import Chat, MessageInput, Session, StatusInput, Task, TaskSummary
+from .schemas import Chat, MessageInput, Session
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["requirements agent"])
 write_dependencies = [Depends(check_browser_origin)]
@@ -34,18 +35,3 @@ def send_message(project_id: int, session_id: int, payload: MessageInput) -> Run
 @router.post("/requirements-sessions/{session_id}/proposals/{turn_id}/apply", dependencies=write_dependencies)
 def apply_proposal(project_id: int, session_id: int, turn_id: int) -> Task:
     return service.apply_proposal(project_id, session_id, turn_id)
-
-
-@router.get("/requirements-tasks")
-def list_tasks(project_id: int) -> list[TaskSummary]:
-    return service.list_tasks(project_id)
-
-
-@router.get("/requirements-tasks/{task_id}")
-def get_task(project_id: int, task_id: int) -> Task:
-    return service.get_task(project_id, task_id)
-
-
-@router.patch("/requirements-tasks/{task_id}", dependencies=write_dependencies)
-def set_status(project_id: int, task_id: int, payload: StatusInput) -> Task:
-    return service.set_status(project_id, task_id, payload)

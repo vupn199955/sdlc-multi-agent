@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 
 @lru_cache
-def project_engine():
+def get_engine():
     return create_engine(
         database_url(),
         pool_pre_ping=True,
@@ -25,7 +25,7 @@ def project_engine():
 def session_operation(session_id: int):
     # Shared application IDs allow agents to serialize work without holding a transaction during the SDK turn.
     try:
-        with project_engine().connect() as conn:
+        with get_engine().connect() as conn:
             locked = conn.scalar(select(func.pg_try_advisory_lock(session_id)))
             try:
                 conn.commit()

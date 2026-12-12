@@ -36,7 +36,7 @@ sessions = table(
 @contextmanager
 def database_connection():
     try:
-        with database.project_engine().begin() as connection:
+        with database.get_engine().begin() as connection:
             yield connection
     except (RuntimeError, SQLAlchemyError, ValueError) as error:
         logger.exception("Could not access coding sessions")
@@ -46,7 +46,7 @@ def database_connection():
 @contextmanager
 def project_operation(project_id: int):
     try:
-        with database.project_engine().connect() as connection:
+        with database.get_engine().connect() as connection:
             connection.execute(select(func.pg_advisory_lock(project_id)))
             try:
                 yield

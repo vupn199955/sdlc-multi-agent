@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends
 
-from agent_runs.models import Run, RunRequest
+from agent_runs.schemas import Run, RunRequest
 from agent_runs.service import submit
 from browser_origin import check_browser_origin
 

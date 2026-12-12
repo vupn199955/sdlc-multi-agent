@@ -40,7 +40,7 @@ def local_checkout(clone_path: str) -> str:
 
 def list_projects() -> list[ProjectResponse]:
     try:
-        with database.project_engine().connect() as connection:
+        with database.get_engine().connect() as connection:
             return [ProjectResponse.model_validate(row) for row in repository.list_projects(connection)]
     except (RuntimeError, SQLAlchemyError, ValueError) as error:
         logger.exception("Could not list projects")
@@ -88,7 +88,7 @@ def create_project(ssh_url: str) -> ProjectResponse:
     keep_clone = False
 
     try:
-        engine = database.project_engine()
+        engine = database.get_engine()
         with engine.connect() as connection:
             if repository.find_by_ssh_url(connection, ssh_url) is not None:
                 raise HTTPException(409, DUPLICATE_MESSAGE)

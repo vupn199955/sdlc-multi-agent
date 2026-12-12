@@ -5,17 +5,18 @@ import database
 from coding_sessions import repository as coding, service as coding_service
 from projects.service import find_project, local_checkout
 from requirements import repository as requirements
-from requirements.schemas import Task
+from tasks import repository as tasks
+from tasks.schemas import Task
 from technical_lead import repository as lead
 
-from .models import ACTIVE, Run
+from .schemas import ACTIVE_RUN_STATUSES, Run
 from .repository import append, latest, runs
 
 
 def submit(project_id, agent, session_id, request_id, operation, message, ticket_id=None) -> Run:
     tables = {"coding": coding.sessions, "requirements": requirements.sessions, "technicalLead": lead.sessions}
     sessions = tables[agent]
-    with database.project_engine().begin() as conn:
+    with database.get_engine().begin() as conn:
         session = conn.execute(select(sessions).where(
             sessions.c.project_id == project_id, sessions.c.id == session_id,
         ).with_for_update()).mappings().first()
@@ -31,7 +32,7 @@ def submit(project_id, agent, session_id, request_id, operation, message, ticket
                 raise HTTPException(409, "This request ID was used for different work.")
             return Run.model_validate(existing)
         previous = latest(conn, project_id, session_id)
-        if previous and previous["status"] in ACTIVE:
+        if previous and previous["status"] in ACTIVE_RUN_STATUSES:
             raise HTTPException(409, "An agent is already working in this chat.")
 
         context = None
@@ -48,14 +49,14 @@ def submit(project_id, agent, session_id, request_id, operation, message, ticket
             ticket_id = session["story_id"]
             if ticket_id is None:
                 raise HTTPException(409, "Load a story before starting the discussion or review.")
-            story = Task.model_validate(requirements.find_task(conn, project_id, ticket_id))
-            children = requirements.list_children(conn, project_id, ticket_id)
+            story = Task.model_validate(tasks.find_task(conn, project_id, ticket_id))
+            children = tasks.list_children(conn, project_id, ticket_id)
             context = {"story": story.model_dump(mode="json"),
                        "children": [Task.model_validate(row).model_dump(mode="json") for row in children]}
             turn_id = lead.begin_turn(conn, session_id, message, story.revision)
         else:
             if ticket_id is not None:
-                context = Task.model_validate(requirements.find_task(conn, project_id, ticket_id)).model_dump(mode="json")
+                context = Task.model_validate(tasks.find_task(conn, project_id, ticket_id)).model_dump(mode="json")
             turn_id = requirements.begin_turn(conn, session_id, message)
             if session["title"] == "New session":
                 title = " ".join(message.split())

@@ -1,0 +1,11 @@
+[project]
+name = "backend"
+version = "0.1.0"
+requires-python = ">=3.15"
+dependencies = [
+    "alembic",
+    "fastapi[standard]>=0.168.0",
+    "psycopg[binary]>=3.3.10",
+    "python-dotenv",
+    "sqlalchemy",
+]

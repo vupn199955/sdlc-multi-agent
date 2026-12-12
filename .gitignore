@@ -1,0 +1,4 @@
+/.env
+/.local/projects/
+__pycache__/
+*.py[cod]
